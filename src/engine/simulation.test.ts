@@ -10,14 +10,20 @@ import {
   getPendingEvent,
   getYieldCeiling,
   negotiateRfq,
+  overhaulSlot,
   resolvePendingEvent,
+  setMaterialSupplier,
+  setPmPolicy,
   startNodeResearch,
-  stepMonth
+  stepMonth,
+  stockpileMaterial,
+  upgradeCim,
+  upgradeFacilityInfra
 } from './simulation';
 
 const fixedRng = () => 0.35;
 
-describe('Fab Tycoon Simulation Core (Scenarios + 30 Events)', () => {
+describe('Fab Tycoon Simulation Core (Scenarios + 30 Events + Granular Fab Ops)', () => {
   it('provides exactly 3 distinct starter scenarios and 30 unique semiconductor events', () => {
     expect(Object.keys(SCENARIOS)).toEqual(['fund', 'grassroots', 'embargo']);
     expect(SEMICONDUCTOR_EVENTS.length).toBe(30);
@@ -30,7 +36,47 @@ describe('Fab Tycoon Simulation Core (Scenarios + 30 Events)', () => {
     expect(s.cash).toBe(34.0);
     expect(buyIntoSlot(s, 'litho', 1, false).result.ok).toBe(false);
     expect(buyIntoSlot(s, 'litho', 1, true).result.ok).toBe(true);
-    expect(getYieldCeiling(s)).toBeGreaterThanOrEqual(91.0);
+    expect(getYieldCeiling(s)).toBeGreaterThanOrEqual(89.5);
+  });
+
+  it('tracks equipment wear, overhaul, utilities, vibration VC upgrades, and material suppliers', () => {
+    let s = createInitialState('fund', fixedRng);
+    s = setPmPolicy(s, 'minimal');
+    for (let i = 0; i < 4; i++) {
+      s = stepMonth(s, fixedRng, false);
+    }
+    const litho0 = s.slots.litho[0]!;
+    expect(litho0.health).toBeLessThan(90);
+    expect(s.ops.wipWafers).toBeGreaterThan(0);
+    expect(s.ops.cycleTimeDays).toBeGreaterThan(30);
+    expect(s.ops.infra.peakPowerMw).toBeGreaterThan(6);
+    expect(s.ops.infra.upwTonsPerDay).toBeGreaterThan(800);
+
+    // 单机大修恢复 100% 健康度
+    const ov = overhaulSlot(s, 'litho', 0);
+    expect(ov.result.ok).toBe(true);
+    s = ov.state;
+    expect(s.slots.litho[0]!.health).toBe(100);
+
+    // 升级电力、超纯水、VC-D 防微振与 CIM L2
+    const yBefore = getYieldCeiling(s);
+    s = upgradeFacilityInfra(s, 'power').state;
+    s = upgradeFacilityInfra(s, 'water').state;
+    s = upgradeFacilityInfra(s, 'vibration').state;
+    s = upgradeCim(s).state;
+    expect(s.ops.infra.powerLevel).toBe(2);
+    expect(s.ops.infra.waterRecyclePct).toBe(75);
+    expect(s.ops.infra.vibrationUmPerSec).toBe(6.2);
+    expect(s.ops.cimLevel).toBe(2);
+    expect(getYieldCeiling(s)).toBeGreaterThan(yBefore);
+
+    // 切换耗材供应商 & 囤货
+    s = setMaterialSupplier(s, 'wafer', 'domestic');
+    expect(s.ops.materials.wafer.supplier).toBe('domestic');
+    const stockBefore = s.ops.materials.wafer.monthsCover;
+    const sp = stockpileMaterial(s, 'wafer', 2.0);
+    expect(sp.result.ok).toBe(true);
+    expect(sp.state.ops.materials.wafer.monthsCover).toBeGreaterThan(stockBefore);
   });
 
   it('places tools into cleanroom slots and brings them online after lead time', () => {
@@ -49,14 +95,12 @@ describe('Fab Tycoon Simulation Core (Scenarios + 30 Events)', () => {
 
   it('triggers and resolves semiconductor events without breaking serialization', () => {
     let s = createInitialState('grassroots', fixedRng);
-    // 推进至触发事件（month 6 -> %3===0且rng=0.35<0.72）
     for (let i = 0; i < 6; i++) {
       if (s.pendingEventId) break;
       s = stepMonth(s, fixedRng, true);
     }
     const ev = getPendingEvent(s);
     expect(ev).not.toBeNull();
-    // 验证状态完全可 JSON 序列化存档
     expect(() => JSON.stringify(s)).not.toThrow();
 
     const resolved = resolvePendingEvent(s, 0);
@@ -79,8 +123,6 @@ describe('Fab Tycoon Simulation Core (Scenarios + 30 Events)', () => {
     s = startNodeResearch(s, 'n28').state;
     for (let i = 0; i < 4; i++) s = stepMonth(s, fixedRng, false);
     expect(s.nodes.n28.unlocked).toBe(true);
-
-    // 未达标不可申领补贴
     expect(claimSubsidy(s, 'sub_10k').result.ok).toBe(false);
   });
 });

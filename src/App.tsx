@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Cleanroom3DCanvas } from './components/Cleanroom3DCanvas';
 import { CleanroomPixiCanvas, type SelectedSlot } from './components/CleanroomPixiCanvas';
+import { FabOpsPanel } from './components/FabOpsPanel';
 import { FinancePanel } from './components/FinancePanel';
 import { EndingModal, EventModal, ScenarioModal } from './components/GameModals';
 import { OrdersPanel } from './components/OrdersPanel';
 import { ProcessPanel } from './components/ProcessPanel';
 import { BAYS, TARGET_WPM } from './engine/constants';
+import { fabSfx } from './engine/sfx';
 import {
   appendLog,
   buyIntoSlot,
@@ -22,24 +24,36 @@ import {
   getYieldCeiling,
   isNewToolBanned,
   negotiateRfq,
+  overhaulAgingTools,
+  overhaulSlot,
   resolvePendingEvent,
+  setAutoReplenish,
+  setDefectFocus,
+  setDispatchPolicy,
+  setMaterialSupplier,
+  setPmPolicy,
+  setShiftPolicy,
   spawnRfqsInPlace,
   startNodeResearch,
-  stepMonth
+  stepMonth,
+  stockpileMaterial,
+  upgradeCim,
+  upgradeFacilityInfra
 } from './engine/simulation';
-import { fabSfx } from './engine/sfx';
-import type { FabState, NodeId, RfqAction, ScenarioId, StaffRoleId } from './engine/types';
+import type { FabState, MaterialId, NodeId, RfqAction, ScenarioId, StaffRoleId } from './engine/types';
 
-type TabKey = 'cleanroom' | 'orders' | 'process' | 'finance';
+type TabKey = 'cleanroom' | 'ops' | 'orders' | 'process' | 'finance';
 type CleanroomViewMode = '3d' | '25d';
-const SAVE_KEY = 'fab_tycoon_formal_save_v1';
+const SAVE_KEY = 'fab_tycoon_formal_save_v2';
 
 function loadSavedState(): FabState | null {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as FabState;
-    if (parsed && parsed.slots && parsed.scenarioId) return parsed;
+    if (parsed && parsed.slots && parsed.scenarioId && parsed.ops?.infra && parsed.ops?.materials) {
+      return parsed;
+    }
   } catch {
     // ignore storage errors
   }
@@ -116,6 +130,16 @@ export default function App() {
     }
   };
 
+  const handleOverhaulSelected = () => {
+    if (!selectedSlot) return;
+    const { state: next, result } = overhaulSlot(state, selectedSlot.bayId, selectedSlot.index);
+    if (result.message) showToast(result.message);
+    if (result.ok) {
+      fabSfx.playPlaceTool();
+      setState(next);
+    }
+  };
+
   const handleExpandCleanroom = () => {
     const { state: next, result } = expandCleanroom(state);
     if (!result.ok && result.message) showToast(result.message);
@@ -185,6 +209,10 @@ export default function App() {
   const selLocked = !!(selectedSlot && selBay && !selBay.special20nm && selectedSlot.index >= unlockedLimit);
   const selNewBanned = selBay ? isNewToolBanned(state, selBay.id) : false;
 
+  const lowStockCount = (['wafer', 'resist', 'slurry'] as MaterialId[]).filter(
+    k => state.ops.materials[k].monthsCover < 1.0
+  ).length;
+
   return (
     <div className="max-w-7xl mx-auto px-4 py-4 space-y-4">
       {toast && (
@@ -204,10 +232,12 @@ export default function App() {
             <span className={`text-xs px-2 py-0.5 rounded-full border font-mono ${cycle >= 0 ? 'border-emerald-500 text-emerald-400' : 'border-amber-500 text-amber-400'}`}>
               硅周期 {cycle >= 0 ? '+' : ''}{(cycle * 100).toFixed(0)}%
             </span>
-            <span className="text-xs px-2 py-0.5 rounded-full bg-slate-950 border border-slate-700 font-mono">口碑 {state.reputation}/100</span>
+            <span className="text-xs px-2 py-0.5 rounded-full bg-slate-950 border border-slate-700 font-mono">
+              口碑 {state.reputation}/100 · {state.ops.infra.peakPowerMw}MW · {state.ops.infra.vibrationUmPerSec}μm/s
+            </span>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            通关目标：有效月产出 ≥ {TARGET_WPM.toLocaleString()} 片 · 综合良率 ≥ 85% · 连续 3 月盈利（2.5D 等距洁净室 + 30 行业事件）
+            目标：有效月产出 ≥ {TARGET_WPM.toLocaleString()} 片 · 良率 ≥ 85% · 连续 3 月盈利（3D Interbay+Intrabay 天车 + 厂务水电防微振 + 供应商体系）
           </p>
         </div>
 
@@ -249,14 +279,14 @@ export default function App() {
           <div className="text-xs text-slate-400">装机 {installedCap.toLocaleString()} · 瓶颈 {bnBay.short}</div>
         </div>
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-          <div className="text-xs text-slate-400">已签合约</div>
-          <div className="text-lg font-bold font-mono">{totalContractWpm.toLocaleString()} 片</div>
-          <div className="text-xs text-slate-400">{state.contracts.length} 合约 · {state.rfqs.length} 待谈</div>
+          <div className="text-xs text-slate-400">周期 / OEE / 健康度</div>
+          <div className="text-lg font-bold font-mono">{state.ops.cycleTimeDays}天 · {state.ops.avgOeePct}%</div>
+          <div className="text-xs text-slate-400">机台均健康 {state.ops.avgHealthPct}% · 疲劳 {state.ops.fatiguePct}%</div>
         </div>
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
           <div className="text-xs text-slate-400">综合良率</div>
           <div className="text-lg font-bold font-mono">{state.yieldPct.toFixed(1)}%</div>
-          <div className="text-xs text-slate-400">上限 {getYieldCeiling(state)}%</div>
+          <div className="text-xs text-slate-400">上限 {getYieldCeiling(state)}% · 线良率 {state.ops.pareto.lineYieldPct}%</div>
         </div>
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
           <div className="text-xs text-slate-400">上月净利润</div>
@@ -266,26 +296,25 @@ export default function App() {
           <div className="text-xs font-mono text-slate-400">月折旧 {(state.equipAssetCost / 72 + state.fabAssetCost / 240).toFixed(2)}亿</div>
         </div>
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-3">
-          <div className="text-xs text-slate-400">人员 / 负债</div>
-          <div className="text-lg font-bold font-mono">
-            {Object.values(state.staff).reduce((a, b) => a + b, 0)}人 / {state.debt.toFixed(0)}亿
-          </div>
-          <div className="text-xs text-slate-400">洁净室上限 {state.cleanroomCap.toLocaleString()}</div>
+          <div className="text-xs text-slate-400">合约 / 负债</div>
+          <div className="text-lg font-bold font-mono">{totalContractWpm.toLocaleString()}片 / {state.debt.toFixed(0)}亿</div>
+          <div className="text-xs text-slate-400">{state.contracts.length} 合约 · {state.rfqs.length} 待谈</div>
         </div>
       </section>
 
       {/* 导航 */}
       <nav className="flex items-center gap-2 overflow-x-auto pb-1">
         {[
-          { k: 'cleanroom' as const, label: '1. PixiJS 2D 洁净室' },
-          { k: 'orders' as const, label: `2. Fabless 客户订单 (${state.rfqs.length})` },
-          { k: 'process' as const, label: '3. 工艺研发与良率' },
-          { k: 'finance' as const, label: '4. 人员、补贴与报表' }
+          { k: 'cleanroom' as const, label: '1. 3D 洁净室与摆机台' },
+          { k: 'ops' as const, label: `2. 产线运营 · 厂务与供应商${lowStockCount > 0 ? ` (!缺料${lowStockCount})` : ''}` },
+          { k: 'orders' as const, label: `3. Fabless 客户订单 (${state.rfqs.length})` },
+          { k: 'process' as const, label: '4. 工艺研发与良率' },
+          { k: 'finance' as const, label: '5. 人员、补贴与报表' }
         ].map(item => (
           <button
             key={item.k}
             onClick={() => setTab(item.k)}
-            className={`px-3.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
+            className={`px-3.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap ${
               tab === item.k ? 'bg-blue-600 border-blue-500 text-white' : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
             }`}
           >
@@ -294,7 +323,7 @@ export default function App() {
         ))}
       </nav>
 
-      {/* 主区域 */}
+      {/* TAB 1: 洁净室 */}
       {tab === 'cleanroom' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           <div className="lg:col-span-8 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
@@ -307,8 +336,8 @@ export default function App() {
                 </h2>
                 <p className="text-xs text-slate-400">
                   {viewMode === '3d'
-                    ? '支持左键 360° 旋转、滚轮缩放、点击底座摆放机台，并可直接拖入你的 Blender .glb 模型热替换！'
-                    : '悬停机台查看详情，点击「+」地坪空位直接摆放设备，闪烁琥珀光环表示瓶颈工段。'}
+                    ? '左键 360° 旋转、滚轮缩放、点击底座摆机台或对老化机台执行大修，可拖入 Blender .glb 热替换。'
+                    : '悬停机台查看详情，点击「+」地坪空位直接摆放设备。'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -345,24 +374,41 @@ export default function App() {
               <CleanroomPixiCanvas state={state} selectedSlot={selectedSlot} onSelectSlot={handleSelectSlot} />
             )}
 
-            {/* 选中槽位操作条 */}
+            {/* 选中槽位操作条（含设备真实厂商名录、单机健康度与大修翻新按钮） */}
             <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
               {!selectedSlot || !selBay ? (
-                <div className="text-slate-400">点击上方 3D / 2.5D 洁净室中的任意槽位即可采购摆机台或查看设备状态。</div>
+                <div className="text-slate-400">点击上方 3D / 2.5D 洁净室中的任意槽位即可采购摆机台、查看厂商或执行单机大修。</div>
               ) : selLocked ? (
                 <div className="text-amber-400">{selBay.name} #{selectedSlot.index + 1} 尚未覆盖洁净室，请先点击「扩建洁净室」。</div>
               ) : selData ? (
-                <div>
-                  <span className="font-bold">{selBay.name} #{selectedSlot.index + 1}</span> ·{' '}
-                  {selData.isAlt ? selBay.altLabel : '全新一线设备'} ·{' '}
-                  {selData.status === 'building' ? `施工中（剩 ${selData.monthsLeft} 月）` : `运行中 (+${selBay.capPerUnit} WPM)`}
-                </div>
+                <>
+                  <div>
+                    <div className="font-bold">
+                      {selBay.name} #{selectedSlot.index + 1} · {selData.isAlt ? selBay.altVendor : selBay.newVendor}
+                    </div>
+                    <div className="text-slate-400 mt-0.5 font-mono">
+                      {selData.status === 'building'
+                        ? `Hook-up 施工中（剩 ${selData.monthsLeft} 月）`
+                        : `运行中 (+${selBay.capPerUnit} WPM) · 健康度 ${selData.health}% · 机龄 ${selData.ageMonths} 月`}
+                    </div>
+                  </div>
+                  {selData.status === 'active' && selData.health < 95 && (
+                    <button
+                      onClick={handleOverhaulSelected}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer shrink-0"
+                    >
+                      单机大修翻新 (0.22亿 → 100%)
+                    </button>
+                  )}
+                </>
               ) : (
                 <>
                   <div>
                     <div className="font-bold">摆放机台：{selBay.name} #{selectedSlot.index + 1}（+{selBay.capPerUnit} WPM · 交期 {selBay.lead} 月）</div>
                     <div className="text-slate-400">
-                      {selNewBanned ? '本剧本受出口管制限制，该工段仅允许采购国产/翻新设备。' : '全新一线良率上限高；国产/二手大幅降折旧。'}
+                      {selNewBanned
+                        ? `出口管制：禁购 ${selBay.newVendor}，仅可采购 ${selBay.altVendor}`
+                        : `一线：${selBay.newVendor} ｜ 替代：${selBay.altVendor}`}
                     </div>
                   </div>
                   <div className="flex gap-2 shrink-0">
@@ -387,13 +433,46 @@ export default function App() {
               <h2 className="text-sm font-bold">运营日志</h2>
               <span className="text-xs text-slate-400 font-mono">事件已遇 {state.seenEventIds.length}/30</span>
             </div>
-            <div className="space-y-1.5 max-h-96 overflow-y-auto text-xs text-slate-300">
+            <div className="space-y-1.5 max-h-[520px] overflow-y-auto text-xs text-slate-300">
               {state.logs.map((l, i) => (
                 <div key={i} className="p-2 rounded bg-slate-950 border border-slate-800/80 leading-snug">{l}</div>
               ))}
             </div>
           </div>
         </div>
+      )}
+
+      {/* TAB 2: 精细化产线运营 · 厂务水电防微振 & 供应商 */}
+      {tab === 'ops' && (
+        <FabOpsPanel
+          state={state}
+          onSetDispatch={p => { fabSfx.playSelect(); setState(prev => setDispatchPolicy(prev, p)); }}
+          onSetPm={p => { fabSfx.playSelect(); setState(prev => setPmPolicy(prev, p)); }}
+          onSetShift={p => { fabSfx.playSelect(); setState(prev => setShiftPolicy(prev, p)); }}
+          onSetDefectFocus={f => { fabSfx.playSelect(); setState(prev => setDefectFocus(prev, f)); }}
+          onToggleAutoReplenish={en => setState(prev => setAutoReplenish(prev, en))}
+          onSetMaterialSupplier={(mId, tier) => { fabSfx.playSelect(); setState(prev => setMaterialSupplier(prev, mId, tier)); }}
+          onStockpile={mId => {
+            const { state: next, result } = stockpileMaterial(state, mId, 2.0);
+            if (result.message) showToast(result.message);
+            if (result.ok) { fabSfx.playDealSuccess(); setState(next); }
+          }}
+          onOverhaulAll={() => {
+            const { state: next, result } = overhaulAgingTools(state, 78);
+            if (result.message) showToast(result.message);
+            if (result.ok) { fabSfx.playPlaceTool(); setState(next); }
+          }}
+          onUpgradeCim={() => {
+            const { state: next, result } = upgradeCim(state);
+            if (result.message) showToast(result.message);
+            if (result.ok) { fabSfx.playBuildMajor(); setState(next); }
+          }}
+          onUpgradeInfra={kind => {
+            const { state: next, result } = upgradeFacilityInfra(state, kind);
+            if (result.message) showToast(result.message);
+            if (result.ok) { fabSfx.playBuildMajor(); setState(next); }
+          }}
+        />
       )}
 
       {tab === 'orders' && (

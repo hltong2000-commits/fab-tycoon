@@ -1,4 +1,3 @@
-import { BAYS } from './constants';
 import { SCENARIOS, SUBSIDIES } from './scenarios';
 import {
   buyIntoSlot,
@@ -12,11 +11,17 @@ import {
   getRecommendedStaff,
   getToolEffectiveCost,
   negotiateRfq,
+  overhaulAgingTools,
   resolvePendingEvent,
+  setDefectFocus,
+  setDispatchPolicy,
+  setMaterialSupplier,
   startNodeResearch,
-  stepMonth
+  stepMonth,
+  upgradeCim,
+  upgradeFacilityInfra
 } from './simulation';
-import type { BayId, FabState, ScenarioId } from './types';
+import type { BayId, DefectFocus, FabState, MaterialId, ScenarioId } from './types';
 
 export interface BalanceReport {
   scenarioId: ScenarioId;
@@ -32,7 +37,6 @@ export interface BalanceReport {
   avgFinalWpm: number;
 }
 
-/** 确定性伪随机数（Mulberry32），确保平衡测试可复现 */
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -46,25 +50,24 @@ function mulberry32(seed: number): () => number {
 
 const CORE_BAYS: BayId[] = ['litho', 'etch', 'dep', 'metro', 'wet'];
 
-/** 模拟一位理性 CEO 的月度经营决策策略 */
 function runSmartCeoDecisions(prev: FabState, rng: () => number): FabState {
   let s = cloneState(prev);
 
-  // 1. 处理突发事件：现金充裕时选最优/第一方案，现金偏紧时优先选低成本或拿补贴方案
+  // 1. 突发事件决策
   const ev = getPendingEvent(s);
   if (ev) {
     const choiceIdx = s.cash > 16 ? 0 : Math.min(ev.options.length - 1, 1);
     s = resolvePendingEvent(s, choiceIdx).state;
   }
 
-  // 2. 自动申领所有已达标的里程碑补贴
+  // 2. 申领达标补贴
   for (const sub of SUBSIDIES) {
     if (!s.claimedSubsidies[sub.id] && sub.check(s)) {
       s = claimSubsidy(s, sub.id).state;
     }
   }
 
-  // 3. 融资与还债管理（守住现金安全垫）
+  // 3. 融资与还债（满产后积极还贷压降月息）
   if (s.cash < 18 && s.equityRoundsLeft > 0) {
     s.equityRoundsLeft -= 1;
     s.cash = Number((s.cash + 25).toFixed(2));
@@ -73,12 +76,45 @@ function runSmartCeoDecisions(prev: FabState, rng: () => number): FabState {
     s.debt += 15;
     s.cash = Number((s.cash + 15).toFixed(2));
   }
-  if (s.cash > 42 && s.debt >= 15) {
+  const repayThreshold = s.cleanroomCap >= 25000 ? 24 : 42;
+  while (s.cash > repayThreshold && s.debt >= 15) {
     s.debt -= 15;
     s.cash = Number((s.cash - 15).toFixed(2));
   }
 
-  // 4. 工艺研发与产品结构升级
+  // 4. 精细化运营调控：帕累托定向攻关 + 国产耗材控本 + 老化大修 + 厂务基建升级
+  const p = s.ops.pareto;
+  const pairs: Array<[DefectFocus, number]> = [
+    ['overlay', p.overlayLoss],
+    ['particle', p.particleLoss],
+    ['drift', p.driftLoss],
+    ['scrap', p.scrapLoss]
+  ];
+  pairs.sort((a, b) => b[1] - a[1]);
+  if (s.ops.defectFocus !== pairs[0][0]) {
+    s = setDefectFocus(s, pairs[0][0]);
+  }
+  if (s.month === 1) {
+    for (const mId of ['wafer', 'resist', 'slurry'] as MaterialId[]) {
+      s = setMaterialSupplier(s, mId, 'domestic');
+    }
+    s = setDispatchPolicy(s, 'bottleneck');
+  }
+  if (s.ops.avgHealthPct < 80 && s.cash > 12) {
+    s = overhaulAgingTools(s, 80).state;
+  }
+  // 资金充裕时升级双回路电力、VC-D 防微振与 CIM L2
+  if (s.ops.infra.powerLevel === 1 && s.cash > 24) {
+    s = upgradeFacilityInfra(s, 'power').state;
+  }
+  if (s.ops.infra.vibrationLevel === 1 && s.nodes.n20.unlocked && s.cash > 24) {
+    s = upgradeFacilityInfra(s, 'vibration').state;
+  }
+  if (s.ops.cimLevel === 1 && s.cash > 26) {
+    s = upgradeCim(s).state;
+  }
+
+  // 5. 工艺研发与产品结构
   if (!s.nodes.n28.unlocked && s.nodes.n28.researching === 0 && s.cash > 12) {
     s = startNodeResearch(s, 'n28').state;
   }
@@ -92,21 +128,21 @@ function runSmartCeoDecisions(prev: FabState, rng: () => number): FabState {
   };
   s.rdLevel = s.yieldPct < 86 ? 2 : 1;
 
-  // 5. 洁净室扩建（预判至 25,000 WPM，确保有效良品能突破 20,000）
+  // 6. 洁净室扩建至 25k
   const unlockedSlots = Math.min(10, Math.floor(s.cleanroomCap / 2500));
   const minPlannedSlots = Math.min(
     ...CORE_BAYS.map(b => s.slots[b].filter(x => x !== null).length)
   );
   if (
     s.cleanroomCap < 25000 &&
-    !s.pipeline.some(p => p.type === 'cleanroom') &&
+    !s.pipeline.some(x => x.type === 'cleanroom') &&
     minPlannedSlots >= unlockedSlots - 1 &&
     s.cash >= 16
   ) {
     s = expandCleanroom(s).state;
   }
 
-  // 6. 优先补齐短板工段机台（采取国产/二手为主的稳健控折旧路线）
+  // 7. 补齐短板机台
   for (let round = 0; round < 3; round++) {
     let minBay: BayId = 'litho';
     let minCount = Infinity;
@@ -131,7 +167,7 @@ function runSmartCeoDecisions(prev: FabState, rng: () => number): FabState {
     }
   }
 
-  // 7. 20nm 解锁或即将解锁时，采购 3 套浸润式光刻机（15k 20nm 产能）
+  // 8. 采购浸润式光刻机
   const immPlanned = s.slots.immersion.filter(x => x !== null).length;
   if ((s.nodes.n20.unlocked || s.nodes.n20.researching > 0) && immPlanned < 3) {
     const immCost = getToolEffectiveCost(s, 'immersion', true);
@@ -141,15 +177,13 @@ function runSmartCeoDecisions(prev: FabState, rng: () => number): FabState {
     }
   }
 
-  // 8. 人员编制自动跟随装机容量配齐
+  // 9. 人员配齐与合约签约
   const { installedCap } = getFabCapMetrics(s);
   s.staff = getRecommendedStaff(installedCap);
 
-  // 9. 客户 RFQ 谈判：不超卖前提下优先签 LTA 长约抗周期
   const estGoodCap = Math.round(installedCap * (s.yieldPct / 100));
   let contracted = s.contracts.reduce((sum, c) => sum + c.wpm, 0);
-  const rfqCopy = [...s.rfqs];
-  for (const r of rfqCopy) {
+  for (const r of [...s.rfqs]) {
     if (r.minYield <= s.yieldPct + 4 && contracted + r.wpm <= estGoodCap * 0.95) {
       if (r.nodeKey === 'n20' && s.slots.immersion.filter(x => x?.status === 'active').length === 0) {
         continue;
