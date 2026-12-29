@@ -336,72 +336,152 @@ export function FabOpsPanel({
         </div>
       )}
 
-      {/* 子视图 2：厂务基建（电力 / 超纯水 / 防微振 / 大宗特气 EHS）与 CIM */}
-      {subTab === 'facility' && (
-        <section className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
-          <div>
-            <h2 className="text-sm font-bold text-slate-100">建厂五大核心厂务基建（电 / 水 / 气 / 防微振 VC 曲线 / CIM）</h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              12 英寸 20k WPM 厂满产峰值约 40MW 电力、7,500 吨/天超纯水，且 20nm 光刻要求 VC-D/VC-E 防微振地基与高纯现场制气站。
-            </p>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
-            {[
-              {
-                title: '电力系统', badge: `L${infra.powerLevel}/3`, color: 'text-amber-300',
-                cur: POWER_INFRA[infra.powerLevel], next: nextPower,
-                btn: nextPower ? `升级 L${infra.powerLevel + 1} (${nextPower.upgradeCost}亿)` : '已达 220kV 绿电顶配',
-                onClick: () => onUpgradeInfra('power')
-              },
-              {
-                title: '超纯水与回用', badge: `回用 ${infra.waterRecyclePct}%`, color: 'text-sky-300',
-                cur: WATER_INFRA[infra.waterLevel], next: nextWater,
-                btn: nextWater ? `升级 L${infra.waterLevel + 1} (${nextWater.upgradeCost}亿)` : '已达零排放闭环',
-                onClick: () => onUpgradeInfra('water')
-              },
-              {
-                title: '地基防微振', badge: VIBRATION_INFRA[infra.vibrationLevel].vcGrade.split(' ')[0], color: 'text-emerald-300',
-                cur: VIBRATION_INFRA[infra.vibrationLevel], next: nextVib,
-                btn: nextVib ? `升至 ${nextVib.vcGrade.split(' ')[0]} (${nextVib.upgradeCost}亿)` : '已达 VC-E 空气弹簧',
-                onClick: () => onUpgradeInfra('vibration')
-              },
-              {
-                title: '大宗特气与 EHS', badge: `EHS ${infra.ehsScore}分`, color: 'text-teal-300',
-                cur: GAS_EHS_INFRA[infra.gasEhsLevel], next: nextGas,
-                btn: nextGas ? `升级 L${infra.gasEhsLevel + 1} (${nextGas.upgradeCost}亿)` : '已达全厂 Scrubber',
-                onClick: () => onUpgradeInfra('gas_ehs')
-              },
-              {
-                title: 'CIM 智能制造', badge: `L${ops.cimLevel}/3`, color: 'text-purple-300',
-                cur: CIM_LEVELS[ops.cimLevel], next: nextCim,
-                btn: nextCim ? `升级 CIM L${ops.cimLevel + 1} (${nextCim.upgradeCost}亿)` : '已达 RTD + AI 质检',
-                onClick: onUpgradeCim
-              }
-            ].map(card => (
-              <div key={card.title} className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-col justify-between space-y-3">
-                <div className="space-y-1">
-                  <div className="flex justify-between items-center">
-                    <span className={`font-bold ${card.color}`}>{card.title}</span>
-                    <span className="font-mono text-slate-400">{card.badge}</span>
-                  </div>
-                  <div className="font-semibold text-slate-100">{card.cur.name}</div>
-                  <p className="text-slate-400 leading-snug">{card.cur.desc}</p>
+      {/* 子视图 2：建厂工程量化指标 & 五大厂务基建（电 / 水 / 特气 / 防微振 / CIM） */}
+      {subTab === 'facility' && (() => {
+        const cleanroomAreaSqm = Math.round((state.cleanroomCap / 5000) * 3600);
+        const activeTools = BAYS.reduce((acc, b) => acc + state.slots[b.id].filter(x => x && x.status === 'active').length, 0);
+        const buildingTools = BAYS.reduce((acc, b) => acc + state.slots[b.id].filter(x => x && x.status === 'building').length, 0);
+        const hookupPoints = (activeTools + buildingTools) * 14;
+        const milestones = [
+          { step: 'Phase 1', title: '土建封顶 & 防微振华夫板', done: infra.vibrationLevel >= 2, req: '升级至 VC-D 深桩华夫板' },
+          { step: 'Phase 2', title: 'MEP 厂务双回路通电通水', done: infra.powerLevel >= 2 && infra.waterLevel >= 2, req: '电力 L2 + 超纯水 L2' },
+          { step: 'Phase 3', title: '洁净室扩容至 15,000 WPM+', done: state.cleanroomCap >= 15000, req: '洁净室 ≥ 10,800 m²' },
+          { step: 'Phase 4', title: '20nm 浸润光刻与工艺通线', done: state.nodes.n20.unlocked && state.slots.immersion.some(x => x?.status === 'active'), req: '解锁 20nm + ArF-i 投产' },
+          { step: 'Phase 5', title: '20k 满产交付与盈利验收', done: state.lastPnl.effectiveWpm >= 20000, req: '有效良品 ≥ 20,000 片/月' }
+        ];
+        return (
+          <div className="space-y-4">
+            {/* 具体建厂工程量清单 */}
+            <section className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-100">12 英寸存储晶圆厂建厂工程量实时台账</h2>
+                  <p className="text-xs text-slate-400">所有数据与 3D 洁净室建筑（北侧 CUB 动力厂务区、两座自动立库、下层 Sub-Fab 夹层）实时联动。</p>
                 </div>
-                {card.next ? (
-                  <button
-                    onClick={card.onClick}
-                    className="w-full py-1.5 px-2.5 rounded-lg font-semibold bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
-                  >
-                    {card.btn}
-                  </button>
-                ) : (
-                  <div className="text-center py-1 text-emerald-400 font-semibold">{card.btn}</div>
-                )}
+                <span className="text-xs font-mono px-2.5 py-1 rounded-md bg-slate-950 border border-slate-700 text-sky-300">
+                  洁净标准：黄光区 Class 10 · 其余 Class 100
+                </span>
               </div>
-            ))}
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                  <div className="text-slate-400">洁净室建筑面积</div>
+                  <div className="text-base font-bold font-mono text-slate-100">{cleanroomAreaSqm.toLocaleString()} m²</div>
+                  <div className="text-slate-400">装机上限 {state.cleanroomCap.toLocaleString()} WPM</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                  <div className="text-slate-400">二次配 Hook-up 点位</div>
+                  <div className="text-base font-bold font-mono text-amber-300">{hookupPoints} 点</div>
+                  <div className="text-slate-400">{activeTools} 已通线 · {buildingTools} 搬入施工</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                  <div className="text-slate-400">下层 Sub-Fab 真空泵</div>
+                  <div className="text-base font-bold font-mono text-sky-300">{activeTools * 2} 台</div>
+                  <div className="text-slate-400">含 {Math.max(4, Math.ceil(activeTools * 0.6))} 套尾气洗涤单元</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                  <div className="text-slate-400">AMHS 天车与立库</div>
+                  <div className="text-base font-bold font-mono text-purple-300">20 车 · 2 立库</div>
+                  <div className="text-slate-400">640 FOUP (16,000片缓存)</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                  <div className="text-slate-400">CUB 动力总负荷</div>
+                  <div className="text-base font-bold font-mono text-emerald-300">{infra.peakPowerMw} MW</div>
+                  <div className="text-slate-400">UPW {infra.upwTonsPerDay.toLocaleString()} 吨/天</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                  <div className="text-slate-400">累计资本开支 CapEx</div>
+                  <div className="text-base font-bold font-mono text-slate-100">{(state.fabAssetCost + state.equipAssetCost).toFixed(1)} 亿</div>
+                  <div className="text-slate-400">厂房 {state.fabAssetCost.toFixed(0)}亿 · 设备 {state.equipAssetCost.toFixed(0)}亿</div>
+                </div>
+              </div>
+
+              {/* 建厂 5 阶段施工里程碑进度条 */}
+              <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-1 text-xs">
+                {milestones.map(ms => (
+                  <div
+                    key={ms.step}
+                    className={`p-2.5 rounded-lg border ${
+                      ms.done ? 'bg-emerald-950/50 border-emerald-600/60 text-emerald-200' : 'bg-slate-950 border-slate-800 text-slate-400'
+                    }`}
+                  >
+                    <div className="flex justify-between font-mono font-bold">
+                      <span>{ms.step}</span>
+                      <span>{ms.done ? '✓ 已验收' : '待达标'}</span>
+                    </div>
+                    <div className="font-semibold text-slate-100 mt-0.5">{ms.title}</div>
+                    <div className="text-[11px] opacity-80 mt-0.5">{ms.req}</div>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* 五大厂务基建升级卡片 */}
+            <section className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
+              <div>
+                <h2 className="text-sm font-bold text-slate-100">建厂五大核心厂务基建（电 / 水 / 气 / 防微振 VC 曲线 / CIM）</h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  升级后 3D 园区北侧动力厂务区（CUB）与下层 Sub-Fab 防微振华夫立柱会同步扩容变装！
+                </p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+                {[
+                  {
+                    title: '电力系统', badge: `L${infra.powerLevel}/3`, color: 'text-amber-300',
+                    cur: POWER_INFRA[infra.powerLevel], next: nextPower,
+                    btn: nextPower ? `升级 L${infra.powerLevel + 1} (${nextPower.upgradeCost}亿)` : '已达 220kV 绿电顶配',
+                    onClick: () => onUpgradeInfra('power')
+                  },
+                  {
+                    title: '超纯水与回用', badge: `回用 ${infra.waterRecyclePct}%`, color: 'text-sky-300',
+                    cur: WATER_INFRA[infra.waterLevel], next: nextWater,
+                    btn: nextWater ? `升级 L${infra.waterLevel + 1} (${nextWater.upgradeCost}亿)` : '已达零排放闭环',
+                    onClick: () => onUpgradeInfra('water')
+                  },
+                  {
+                    title: '地基防微振', badge: VIBRATION_INFRA[infra.vibrationLevel].vcGrade.split(' ')[0], color: 'text-emerald-300',
+                    cur: VIBRATION_INFRA[infra.vibrationLevel], next: nextVib,
+                    btn: nextVib ? `升至 ${nextVib.vcGrade.split(' ')[0]} (${nextVib.upgradeCost}亿)` : '已达 VC-E 空气弹簧',
+                    onClick: () => onUpgradeInfra('vibration')
+                  },
+                  {
+                    title: '大宗特气与 EHS', badge: `EHS ${infra.ehsScore}分`, color: 'text-teal-300',
+                    cur: GAS_EHS_INFRA[infra.gasEhsLevel], next: nextGas,
+                    btn: nextGas ? `升级 L${infra.gasEhsLevel + 1} (${nextGas.upgradeCost}亿)` : '已达全厂 Scrubber',
+                    onClick: () => onUpgradeInfra('gas_ehs')
+                  },
+                  {
+                    title: 'CIM 智能制造', badge: `L${ops.cimLevel}/3`, color: 'text-purple-300',
+                    cur: CIM_LEVELS[ops.cimLevel], next: nextCim,
+                    btn: nextCim ? `升级 CIM L${ops.cimLevel + 1} (${nextCim.upgradeCost}亿)` : '已达 RTD + AI 质检',
+                    onClick: onUpgradeCim
+                  }
+                ].map(card => (
+                  <div key={card.title} className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-col justify-between space-y-3">
+                    <div className="space-y-1">
+                      <div className="flex justify-between items-center">
+                        <span className={`font-bold ${card.color}`}>{card.title}</span>
+                        <span className="font-mono text-slate-400">{card.badge}</span>
+                      </div>
+                      <div className="font-semibold text-slate-100">{card.cur.name}</div>
+                      <p className="text-slate-400 leading-snug">{card.cur.desc}</p>
+                    </div>
+                    {card.next ? (
+                      <button
+                        onClick={card.onClick}
+                        className="w-full py-1.5 px-2.5 rounded-lg font-semibold bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
+                      >
+                        {card.btn}
+                      </button>
+                    ) : (
+                      <div className="text-center py-1 text-emerald-400 font-semibold">{card.btn}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
           </div>
-        </section>
-      )}
+        );
+      })()}
 
       {/* 子视图 3：品保认证、MPW 拼片班车与 6 项 Kaizen 持续改善 */}
       {subTab === 'quality_kaizen' && (

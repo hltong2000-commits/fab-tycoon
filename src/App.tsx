@@ -433,15 +433,62 @@ export default function App() {
             </div>
           </div>
 
-          <div className="lg:col-span-4 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold">运营日志</h2>
-              <span className="text-xs text-slate-400 font-mono">事件已遇 {state.seenEventIds.length}/30</span>
+          <div className="lg:col-span-4 space-y-4">
+            {/* 实时在途 Move-in / 二次配 Hook-up / 扩建工程监控 */}
+            <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold">在途建厂与 Move-in / Hook-up</h2>
+                <span className="text-xs font-mono text-sky-300">
+                  {Math.round((state.cleanroomCap / 5000) * 3600).toLocaleString()} m²
+                </span>
+              </div>
+              {(() => {
+                const buildingSlots: Array<{ label: string; stage: string; left: number }> = [];
+                for (const b of BAYS) {
+                  state.slots[b.id].forEach((s, idx) => {
+                    if (s && s.status === 'building') {
+                      const stage = s.monthsLeft >= 3 ? '二次配定位' : s.monthsLeft === 2 ? 'Move-in 搬入/接管' : '通线调机认证';
+                      buildingSlots.push({ label: `${b.short} #${idx + 1}`, stage, left: s.monthsLeft });
+                    }
+                  });
+                }
+                const hasAny = buildingSlots.length > 0 || state.pipeline.length > 0;
+                if (!hasAny) {
+                  return (
+                    <div className="text-xs text-slate-400 p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                      当前无在建施工项目。点击 3D 洁净室空位可下单 Move-in，或切换视角检查北侧 CUB 动力厂务区与下层 Sub-Fab。
+                    </div>
+                  );
+                }
+                return (
+                  <div className="space-y-1.5 max-h-44 overflow-y-auto text-xs">
+                    {state.pipeline.map((p, i) => (
+                      <div key={`p-${i}`} className="flex justify-between items-center p-2 rounded bg-blue-950/40 border border-blue-800/60">
+                        <span className="font-semibold text-blue-200">{p.name}</span>
+                        <span className="font-mono text-amber-300">剩 {p.monthsLeft} 月</span>
+                      </div>
+                    ))}
+                    {buildingSlots.map((bs, i) => (
+                      <div key={`b-${i}`} className="flex justify-between items-center p-2 rounded bg-slate-950 border border-slate-800">
+                        <span><strong>{bs.label}</strong> · <span className="text-amber-300">{bs.stage}</span></span>
+                        <span className="font-mono text-slate-400">剩 {bs.left} 月</span>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
-            <div className="space-y-1.5 max-h-[520px] overflow-y-auto text-xs text-slate-300">
-              {state.logs.map((l, i) => (
-                <div key={i} className="p-2 rounded bg-slate-950 border border-slate-800/80 leading-snug">{l}</div>
-              ))}
+
+            <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold">运营日志</h2>
+                <span className="text-xs text-slate-400 font-mono">事件已遇 {state.seenEventIds.length}/30</span>
+              </div>
+              <div className="space-y-1.5 max-h-[340px] overflow-y-auto text-xs text-slate-300">
+                {state.logs.map((l, i) => (
+                  <div key={i} className="p-2 rounded bg-slate-950 border border-slate-800/80 leading-snug">{l}</div>
+                ))}
+              </div>
             </div>
           </div>
         </div>
