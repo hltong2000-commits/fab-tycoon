@@ -1,0 +1,33 @@
+{
+  "name": "fab-tycoon",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "description": "晶圆纪元：存储代工 (20nm-55nm / 20k WPM) — OPC 硬核模拟经营游戏正式工程",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "balance": "vitest run src/engine/balance.test.ts",
+    "gen:glb": "node scripts/generate-default-glb.mjs",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "pixi.js": "^8.8.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.15",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@types/three": "^0.188.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.0.15",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.2",
+    "vitest": "^3.0.9"
+  }
+}
