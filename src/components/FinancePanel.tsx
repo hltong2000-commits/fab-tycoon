@@ -28,13 +28,13 @@ export function FinancePanel({
   const pnl = state.lastPnl;
 
   const pnlRows = [
-    { k: '合约交付营收', v: pnl.contractRev },
-    { k: '现货市场营收', v: pnl.spotRev },
-    { k: '违约扣款罚金', v: -pnl.penalty },
+    { k: '合约 + 现货晶圆营收', v: pnl.contractRev + pnl.spotRev },
+    { k: 'MPW 拼片 NRE 收入', v: pnl.mpwRev },
+    { k: '违约罚金 + RMA 退货索赔', v: -(pnl.penalty + pnl.rmaCost) },
     { k: '设备与厂房折旧', v: -pnl.depreciation },
     { k: '直接材料成本', v: -pnl.matCost },
     { k: '团队人工薪资', v: -pnl.laborCost },
-    { k: '水电维保 + 研发 + 利息', v: -(pnl.powerMaint + pnl.rdCost + pnl.interest) },
+    { k: '水电维保 + 测试 + 研发 + 利息', v: -(pnl.powerMaint + pnl.rdCost + pnl.interest) },
     { k: '上月净利润（含折旧）', v: pnl.netProfit, bold: true }
   ];
 

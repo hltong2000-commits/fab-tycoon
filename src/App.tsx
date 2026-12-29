@@ -31,27 +31,32 @@ import {
   setDefectFocus,
   setDispatchPolicy,
   setMaterialSupplier,
+  setMpwEnabled,
   setPmPolicy,
+  setQaInspection,
+  setSalaryTier,
   setShiftPolicy,
   spawnRfqsInPlace,
+  startKaizenProject,
   startNodeResearch,
   stepMonth,
   stockpileMaterial,
   upgradeCim,
-  upgradeFacilityInfra
+  upgradeFacilityInfra,
+  upgradeQaCertification
 } from './engine/simulation';
 import type { FabState, MaterialId, NodeId, RfqAction, ScenarioId, StaffRoleId } from './engine/types';
 
 type TabKey = 'cleanroom' | 'ops' | 'orders' | 'process' | 'finance';
 type CleanroomViewMode = '3d' | '25d';
-const SAVE_KEY = 'fab_tycoon_formal_save_v2';
+const SAVE_KEY = 'fab_tycoon_formal_save_v3';
 
 function loadSavedState(): FabState | null {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as FabState;
-    if (parsed && parsed.slots && parsed.scenarioId && parsed.ops?.infra && parsed.ops?.materials) {
+    if (parsed && parsed.slots && parsed.scenarioId && parsed.ops?.qa && parsed.ops?.kaizenCompleted) {
       return parsed;
     }
   } catch {
@@ -442,13 +447,14 @@ export default function App() {
         </div>
       )}
 
-      {/* TAB 2: 精细化产线运营 · 厂务水电防微振 & 供应商 */}
+      {/* TAB 2: 精细化产线运营 · 厂务水电气防微振 · 品保/Kaizen 与供应商 */}
       {tab === 'ops' && (
         <FabOpsPanel
           state={state}
           onSetDispatch={p => { fabSfx.playSelect(); setState(prev => setDispatchPolicy(prev, p)); }}
           onSetPm={p => { fabSfx.playSelect(); setState(prev => setPmPolicy(prev, p)); }}
           onSetShift={p => { fabSfx.playSelect(); setState(prev => setShiftPolicy(prev, p)); }}
+          onSetSalaryTier={t => { fabSfx.playSelect(); setState(prev => setSalaryTier(prev, t)); }}
           onSetDefectFocus={f => { fabSfx.playSelect(); setState(prev => setDefectFocus(prev, f)); }}
           onToggleAutoReplenish={en => setState(prev => setAutoReplenish(prev, en))}
           onSetMaterialSupplier={(mId, tier) => { fabSfx.playSelect(); setState(prev => setMaterialSupplier(prev, mId, tier)); }}
@@ -469,6 +475,18 @@ export default function App() {
           }}
           onUpgradeInfra={kind => {
             const { state: next, result } = upgradeFacilityInfra(state, kind);
+            if (result.message) showToast(result.message);
+            if (result.ok) { fabSfx.playBuildMajor(); setState(next); }
+          }}
+          onToggleMpw={en => { fabSfx.playSelect(); setState(prev => setMpwEnabled(prev, en)); }}
+          onSetQaInspection={lv => { fabSfx.playSelect(); setState(prev => setQaInspection(prev, lv)); }}
+          onUpgradeQaCert={() => {
+            const { state: next, result } = upgradeQaCertification(state);
+            if (result.message) showToast(result.message);
+            if (result.ok) { fabSfx.playDealSuccess(); setState(next); }
+          }}
+          onStartKaizen={kid => {
+            const { state: next, result } = startKaizenProject(state, kid);
             if (result.message) showToast(result.message);
             if (result.ok) { fabSfx.playBuildMajor(); setState(next); }
           }}

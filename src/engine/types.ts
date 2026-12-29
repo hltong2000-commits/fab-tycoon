@@ -13,15 +13,48 @@ export type MaterialId = 'wafer' | 'resist' | 'slurry';
 export type CimLevel = 1 | 2 | 3;
 export type InfraLevel = 1 | 2 | 3;
 export type SupplierTier = 'global' | 'domestic';
+export type QaInspectionLevel = 'sample' | 'standard' | 'full_burnin';
+export type CertLevel = 'consumer' | 'industrial' | 'automotive';
+export type SalaryTier = 'frugal' | 'market' | 'generous';
+export type KaizenId =
+  | 'litho_recipe'
+  | 'acid_reclaim'
+  | 'chamber_season'
+  | 'oht_routing'
+  | 'edge_die'
+  | 'ffu_smart';
 
 export interface FacilityInfraState {
   powerLevel: InfraLevel;      // 1=单回路市电, 2=双回路+飞轮UPS, 3=220kV专变+绿电储能
   waterLevel: InfraLevel;      // 1=基础UPW(55%回用), 2=20nm精抛UPW(75%), 3=零排放闭环(88%)
   vibrationLevel: InfraLevel;  // 1=VC-C常规基础, 2=VC-D深桩华夫板, 3=VC-E主动空气弹簧隔振
+  gasEhsLevel: InfraLevel;     // 1=槽车外购特气+基础排放, 2=现场制气站N2/Ar, 3=全厂Scrubber+EHS联锁
   peakPowerMw: number;         // 实时峰值用电负荷 (MW)
   upwTonsPerDay: number;       // 实时日均超纯水用量 (吨/天)
   waterRecyclePct: number;     // 中水回用率 (%)
   vibrationUmPerSec: number;   // 实测洁净室微振速度 (μm/s)
+  safeDaysStreak: number;      // 连续零事故安全生产天数
+  ehsScore: number;            // EHS 环安卫合规分 (0-100)
+}
+
+export interface QaState {
+  certLevel: CertLevel;
+  inspectionLevel: QaInspectionLevel;
+  dppm: number;                // 每百万颗缺陷数（车规要求 < 50）
+  lastRmaCost: number;         // 上月客诉退货索赔 (亿元)
+  mpwEnabled: boolean;         // 是否开放 MPW 多项目晶圆拼片班车
+  lastMpwRevenue: number;      // 上月 MPW 拼片 NRE 收入 (亿元)
+}
+
+export interface CompetitorSnapshot {
+  id: string;
+  name: string;
+  region: string;
+  focus: string;
+  wpm: number;
+  yieldPct: number;
+  aspUsd: number;
+  sharePct: number;
 }
 
 export interface ScenarioConfig {
@@ -86,8 +119,8 @@ export interface ToolSlot {
   status: 'active' | 'building';
   isAlt: boolean;
   monthsLeft: number;
-  health: number;    // 0 - 100 机台健康度
-  ageMonths: number; // 运行机龄（月）
+  health: number;
+  ageMonths: number;
 }
 
 export interface BayOpsMetric {
@@ -100,18 +133,18 @@ export interface BayOpsMetric {
 }
 
 export interface YieldPareto {
-  overlayLoss: number;   // 光刻套刻偏差损失 (%)
-  particleLoss: number;  // 微粒污染损失 (%)
-  driftLoss: number;     // 工艺漂移损失 (%)
-  scrapLoss: number;     // 人为误操作/碎片损失 (%)
-  lineYieldPct: number;  // 线良率 (%)
-  dieYieldPct: number;   // 晶粒良率 (%)
+  overlayLoss: number;
+  particleLoss: number;
+  driftLoss: number;
+  scrapLoss: number;
+  lineYieldPct: number;
+  dieYieldPct: number;
 }
 
 export interface MaterialStock {
-  monthsCover: number;   // 当前库存可供满产运行月数 (0 - 6.0)
-  priceIndex: number;    // 实时市场价格指数 (0.75 - 1.45)
-  supplier: SupplierTier;// 选定供应商路线：global(海外一线) vs domestic(国产链)
+  monthsCover: number;
+  priceIndex: number;
+  supplier: SupplierTier;
   shortageLastMonth: boolean;
 }
 
@@ -120,22 +153,28 @@ export interface FabOpsState {
   pmPolicy: PmPolicy;
   shiftPolicy: ShiftPolicy;
   defectFocus: DefectFocus;
+  salaryTier: SalaryTier;
   cimLevel: CimLevel;
   autoReplenish: boolean;
-  fatiguePct: number;          // 产线员工疲劳度 (0 - 100%)
-  wipWafers: number;           // 整厂在制品晶圆片数
-  cycleTimeDays: number;       // 平均流片周期（天）
-  monthlyKMoves: number;       // 月度等效工艺步数（千步）
-  avgHealthPct: number;        // 全厂机台平均健康度 (%)
-  avgOeePct: number;           // 全厂综合 OEE (%)
+  fatiguePct: number;
+  turnoverPct: number;         // 月度工程师流失率 (%)
+  wipWafers: number;
+  cycleTimeDays: number;
+  monthlyKMoves: number;
+  avgHealthPct: number;
+  avgOeePct: number;
+  myMarketSharePct: number;    // 利基存储代工市场份额 (%)
   infra: FacilityInfraState;
+  qa: QaState;
+  kaizenCompleted: Record<KaizenId, boolean>;
   materials: Record<MaterialId, MaterialStock>;
   pareto: YieldPareto;
   bayMetrics: Record<BayId, BayOpsMetric>;
+  competitors: CompetitorSnapshot[];
 }
 
 export interface PipelineTask {
-  type: 'cleanroom' | 'node';
+  type: 'cleanroom' | 'node' | 'kaizen';
   key: string;
   name: string;
   monthsLeft: number;
@@ -168,7 +207,9 @@ export interface MonthlyPnl {
   revenue: number;
   contractRev: number;
   spotRev: number;
+  mpwRev: number;
   penalty: number;
+  rmaCost: number;
   matCost: number;
   powerMaint: number;
   laborCost: number;

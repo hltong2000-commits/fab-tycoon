@@ -13,12 +13,17 @@ import {
   overhaulSlot,
   resolvePendingEvent,
   setMaterialSupplier,
+  setMpwEnabled,
   setPmPolicy,
+  setQaInspection,
+  setSalaryTier,
+  startKaizenProject,
   startNodeResearch,
   stepMonth,
   stockpileMaterial,
   upgradeCim,
-  upgradeFacilityInfra
+  upgradeFacilityInfra,
+  upgradeQaCertification
 } from './simulation';
 
 const fixedRng = () => 0.35;
@@ -52,31 +57,56 @@ describe('Fab Tycoon Simulation Core (Scenarios + 30 Events + Granular Fab Ops)'
     expect(s.ops.infra.peakPowerMw).toBeGreaterThan(6);
     expect(s.ops.infra.upwTonsPerDay).toBeGreaterThan(800);
 
-    // 单机大修恢复 100% 健康度
     const ov = overhaulSlot(s, 'litho', 0);
     expect(ov.result.ok).toBe(true);
     s = ov.state;
     expect(s.slots.litho[0]!.health).toBe(100);
 
-    // 升级电力、超纯水、VC-D 防微振与 CIM L2
     const yBefore = getYieldCeiling(s);
     s = upgradeFacilityInfra(s, 'power').state;
     s = upgradeFacilityInfra(s, 'water').state;
     s = upgradeFacilityInfra(s, 'vibration').state;
+    s = upgradeFacilityInfra(s, 'gas_ehs').state;
     s = upgradeCim(s).state;
     expect(s.ops.infra.powerLevel).toBe(2);
     expect(s.ops.infra.waterRecyclePct).toBe(75);
     expect(s.ops.infra.vibrationUmPerSec).toBe(6.2);
+    expect(s.ops.infra.gasEhsLevel).toBe(2);
     expect(s.ops.cimLevel).toBe(2);
     expect(getYieldCeiling(s)).toBeGreaterThan(yBefore);
 
-    // 切换耗材供应商 & 囤货
     s = setMaterialSupplier(s, 'wafer', 'domestic');
     expect(s.ops.materials.wafer.supplier).toBe('domestic');
     const stockBefore = s.ops.materials.wafer.monthsCover;
     const sp = stockpileMaterial(s, 'wafer', 2.0);
     expect(sp.result.ok).toBe(true);
     expect(sp.state.ops.materials.wafer.monthsCover).toBeGreaterThan(stockBefore);
+  });
+
+  it('supports MPW shuttle, QA certifications, Kaizen projects, salary tiers, and competitor tracking', () => {
+    let s = createInitialState('fund', fixedRng);
+    s = setMpwEnabled(s, true);
+    s = setQaInspection(s, 'full_burnin');
+    s = setSalaryTier(s, 'generous');
+
+    const kz = startKaizenProject(s, 'edge_die');
+    expect(kz.result.ok).toBe(true);
+    s = kz.state;
+
+    // 推进 3 个月让 edge_die Kaizen 完工并产生 MPW 收入
+    for (let i = 0; i < 3; i++) {
+      s = stepMonth(s, fixedRng, false);
+    }
+    expect(s.ops.kaizenCompleted.edge_die).toBe(true);
+    expect(s.ops.qa.lastMpwRevenue).toBeGreaterThan(0);
+    expect(s.ops.competitors.length).toBe(3);
+    expect(s.ops.infra.safeDaysStreak).toBeGreaterThanOrEqual(120);
+
+    // 拉高良率至 72% 后考取工业级 QA 认证
+    s.yieldPct = 72;
+    const cert = upgradeQaCertification(s);
+    expect(cert.result.ok).toBe(true);
+    expect(cert.state.ops.qa.certLevel).toBe('industrial');
   });
 
   it('places tools into cleanroom slots and brings them online after lead time', () => {

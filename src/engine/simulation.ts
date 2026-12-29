@@ -7,12 +7,17 @@ import {
   DISPATCH_POLICIES,
   FABLESS_CLIENTS,
   FX_RATE,
+  GAS_EHS_INFRA,
+  KAIZEN_PROJECTS,
   MATERIAL_CONFIGS,
   MAX_CLEANROOM_WPM,
   NODES,
   PM_POLICIES,
   POWER_INFRA,
+  QA_CERTIFICATIONS,
+  QA_INSPECTIONS,
   RD_LEVELS,
+  SALARY_TIERS,
   SHIFT_POLICIES,
   STAFF_ROLES,
   TARGET_WPM,
@@ -25,7 +30,9 @@ import type {
   ActionResult,
   BayId,
   BayOpsMetric,
+  CertLevel,
   CimLevel,
+  CompetitorSnapshot,
   DefectFocus,
   DispatchPolicy,
   FabCapMetrics,
@@ -33,10 +40,13 @@ import type {
   FabOpsState,
   FabState,
   InfraLevel,
+  KaizenId,
   MaterialId,
   NodeId,
   PmPolicy,
+  QaInspectionLevel,
   RfqAction,
+  SalaryTier,
   ScenarioId,
   ShiftPolicy,
   StaffRoleId,
@@ -53,7 +63,7 @@ export function appendLog(state: FabState, msg: string): void {
   const y = Math.floor((state.month - 1) / 12) + 1;
   const m = ((state.month - 1) % 12) + 1;
   state.logs.unshift(`[Y${y} M${m}] ${msg}`);
-  if (state.logs.length > 60) state.logs.pop();
+  if (state.logs.length > 70) state.logs.pop();
 }
 
 export function getScenario(state: FabState) {
@@ -72,6 +82,49 @@ export function isNewToolBanned(state: FabState, bayId: BayId): boolean {
   return sc.banNewLitho && (bayId === 'litho' || bayId === 'immersion');
 }
 
+function buildCompetitors(month: number, cycle: number, myEffectiveWpm: number): {
+  competitors: CompetitorSnapshot[];
+  mySharePct: number;
+} {
+  const raw = [
+    {
+      id: 'tw_giant',
+      name: '新竹成熟存储厂 (台系)',
+      region: '中国台湾',
+      focus: '40–55nm NOR / 利基 DRAM',
+      wpm: Math.round(48000 + Math.sin(month * 0.15) * 3500),
+      yieldPct: 91.5,
+      aspUsd: Math.round(1680 * (1 + cycle * 0.75))
+    },
+    {
+      id: 'kr_niche',
+      name: '京畿利基存储代工 (韩系)',
+      region: '韩国',
+      focus: '20–28nm 利基 DRAM / SLC',
+      wpm: Math.round(36000 + Math.cos(month * 0.18) * 3000),
+      yieldPct: 89.2,
+      aspUsd: Math.round(2240 * (1 + cycle * 1.15))
+    },
+    {
+      id: 'cn_rising',
+      name: '长三角新锐 12 寸厂 (本土)',
+      region: '中国大陆',
+      focus: '28–55nm 激进低价抢单',
+      wpm: Math.round(Math.min(34000, 14000 + month * 350)),
+      yieldPct: Number(Math.min(87.5, 76 + month * 0.25).toFixed(1)),
+      aspUsd: Math.round(1450 * (1 + cycle * 0.85))
+    }
+  ];
+
+  const totalWpm = Math.max(1, myEffectiveWpm + raw.reduce((s, c) => s + c.wpm, 0));
+  const competitors: CompetitorSnapshot[] = raw.map(c => ({
+    ...c,
+    sharePct: Number(((c.wpm / totalWpm) * 100).toFixed(1))
+  }));
+  const mySharePct = Number(((myEffectiveWpm / totalWpm) * 100).toFixed(1));
+  return { competitors, mySharePct };
+}
+
 function createInitialOps(allAlt: boolean): FabOpsState {
   const bayMetrics = {} as Record<BayId, BayOpsMetric>;
   for (const b of BAYS) {
@@ -85,27 +138,51 @@ function createInitialOps(allAlt: boolean): FabOpsState {
     };
   }
   const defaultSupplier: SupplierTier = allAlt ? 'domestic' : 'global';
+  const { competitors, mySharePct } = buildCompetitors(1, 0, 1500);
+
   return {
     dispatchPolicy: 'fifo',
     pmPolicy: 'standard',
     shiftPolicy: 'standard',
     defectFocus: 'particle',
+    salaryTier: 'market',
     cimLevel: 1,
     autoReplenish: true,
     fatiguePct: 12,
+    turnoverPct: 1.2,
     wipWafers: 3100,
     cycleTimeDays: 42.0,
     monthlyKMoves: 680,
     avgHealthPct: 96,
     avgOeePct: 84,
+    myMarketSharePct: mySharePct,
     infra: {
       powerLevel: 1,
       waterLevel: 1,
       vibrationLevel: 1,
+      gasEhsLevel: 1,
       peakPowerMw: 10.5,
       upwTonsPerDay: 1650,
       waterRecyclePct: 55,
-      vibrationUmPerSec: 12.5
+      vibrationUmPerSec: 12.5,
+      safeDaysStreak: 30,
+      ehsScore: 74
+    },
+    qa: {
+      certLevel: 'consumer',
+      inspectionLevel: 'standard',
+      dppm: 145,
+      lastRmaCost: 0,
+      mpwEnabled: false,
+      lastMpwRevenue: 0
+    },
+    kaizenCompleted: {
+      litho_recipe: false,
+      acid_reclaim: false,
+      chamber_season: false,
+      oht_routing: false,
+      edge_die: false,
+      ffu_smart: false
     },
     materials: {
       wafer: { monthsCover: 2.5, priceIndex: 1.0, supplier: defaultSupplier, shortageLastMonth: false },
@@ -120,7 +197,8 @@ function createInitialOps(allAlt: boolean): FabOpsState {
       lineYieldPct: 94.4,
       dieYieldPct: 63.6
     },
-    bayMetrics
+    bayMetrics,
+    competitors
   };
 }
 
@@ -179,10 +257,10 @@ export function createInitialState(
     nextOrderId: 1,
     history: [],
     logs: [
-      `[Y1 M1] 启动剧本【${sc.name}（${sc.difficulty}）】！可进入「产线运营与厂务」调配派工、PM 保养、水电/防微振基建与耗材供应商。`
+      `[Y1 M1] 启动剧本【${sc.name}（${sc.difficulty}）】！可在「产线运营」管理派工、厂务水电气防微振、品保认证/MPW 与 Kaizen 改善。`
     ],
     lastPnl: {
-      revenue: 0, contractRev: 0, spotRev: 0, penalty: 0,
+      revenue: 0, contractRev: 0, spotRev: 0, mpwRev: 0, penalty: 0, rmaCost: 0,
       matCost: 0, powerMaint: 0, laborCost: 0, depreciation: 0,
       rdCost: 0, interest: 0, totalCost: 0, netProfit: 0,
       cashflow: 0, effectiveWpm: 0, rawCap: 2500, utilPct: 0
@@ -254,14 +332,13 @@ export function getYieldCeiling(state: FabState): number {
   const pmBonus = PM_POLICIES[state.ops.pmPolicy].yieldBonus;
   const waterBonus = WATER_INFRA[state.ops.infra.waterLevel].yieldBonus;
   const vibBonus = VIBRATION_INFRA[state.ops.infra.vibrationLevel].yieldBonus;
+  const edgeDieBonus = state.ops.kaizenCompleted.edge_die ? 1.8 : 0;
 
-  // 耗材供应商对良率上限的细微加成
   const matBonus = (Object.keys(MATERIAL_CONFIGS) as MaterialId[]).reduce(
     (sum, mId) => sum + MATERIAL_CONFIGS[mId].vendors[state.ops.materials[mId].supplier].yieldMod,
     0
   );
 
-  // 疲劳度过高或平均机台健康度过低都会压低实际可达到的良率上限
   const fatiguePenalty = state.ops.fatiguePct > 55 ? (state.ops.fatiguePct - 55) * 0.12 : 0;
   const healthPenalty = state.ops.avgHealthPct < 78 ? (78 - state.ops.avgHealthPct) * 0.18 : 0;
 
@@ -273,10 +350,11 @@ export function getYieldCeiling(state: FabState): number {
     pmBonus +
     waterBonus +
     vibBonus +
+    edgeDieBonus +
     matBonus -
     fatiguePenalty -
     healthPenalty;
-  return Number(Math.min(96.8, Math.max(70.0, raw)).toFixed(1));
+  return Number(Math.min(97.5, Math.max(70.0, raw)).toFixed(1));
 }
 
 export function getNormalizedMix(state: FabState): Record<NodeId, number> {
@@ -306,7 +384,7 @@ export function getSubsidyReward(state: FabState, baseReward: number): number {
   return Number((baseReward * getScenario(state).subsidyMult).toFixed(1));
 }
 
-// ============== 精细化运营与厂务/供应商操作接口 ==============
+// ============== 精细化运营、厂务、品保与 Kaizen 专案操作接口 ==============
 
 export function setDispatchPolicy(prev: FabState, policy: DispatchPolicy): FabState {
   const next = cloneState(prev);
@@ -329,6 +407,13 @@ export function setShiftPolicy(prev: FabState, policy: ShiftPolicy): FabState {
   return next;
 }
 
+export function setSalaryTier(prev: FabState, tier: SalaryTier): FabState {
+  const next = cloneState(prev);
+  next.ops.salaryTier = tier;
+  appendLog(next, `调整工程师薪酬体系为【${SALARY_TIERS[tier].name}】。`);
+  return next;
+}
+
 export function setDefectFocus(prev: FabState, focus: DefectFocus): FabState {
   const next = cloneState(prev);
   next.ops.defectFocus = focus;
@@ -339,6 +424,60 @@ export function setAutoReplenish(prev: FabState, enabled: boolean): FabState {
   const next = cloneState(prev);
   next.ops.autoReplenish = enabled;
   return next;
+}
+
+export function setMpwEnabled(prev: FabState, enabled: boolean): FabState {
+  const next = cloneState(prev);
+  next.ops.qa.mpwEnabled = enabled;
+  appendLog(next, enabled ? '【MPW 班车开放】每月面向中小 Fabless 开放拼片流片赚取 NRE 并孵化客户。' : '暂停 MPW 多项目拼片班车，释放全部光刻机时给量产单。');
+  return next;
+}
+
+export function setQaInspection(prev: FabState, level: QaInspectionLevel): FabState {
+  const next = cloneState(prev);
+  next.ops.qa.inspectionLevel = level;
+  appendLog(next, `调整品保测试力度为【${QA_INSPECTIONS[level].name}】。`);
+  return next;
+}
+
+export function upgradeQaCertification(prev: FabState): { state: FabState; result: ActionResult } {
+  const cur = prev.ops.qa.certLevel;
+  if (cur === 'automotive') {
+    return { state: prev, result: { ok: false, message: '已获得最高级车规 IATF 16949 认证' } };
+  }
+  const nextCert: CertLevel = cur === 'consumer' ? 'industrial' : 'automotive';
+  const cfg = QA_CERTIFICATIONS[nextCert];
+  if (prev.yieldPct < cfg.minYieldReq) {
+    return { state: prev, result: { ok: false, message: `通过「${cfg.name}」审核要求综合良率 ≥ ${cfg.minYieldReq}%` } };
+  }
+  if (prev.cash < cfg.cost) {
+    return { state: prev, result: { ok: false, message: `认证审核与可靠性试验需要 ${cfg.cost} 亿元` } };
+  }
+  const next = cloneState(prev);
+  next.cash = Number((next.cash - cfg.cost).toFixed(2));
+  next.ops.qa.certLevel = nextCert;
+  next.reputation = Math.min(100, next.reputation + cfg.repReward);
+  appendLog(next, `【体系认证通过】成功获颁「${cfg.name}」（-${cfg.cost}亿，口碑 +${cfg.repReward}，溢价 +${Math.round((cfg.aspBonusMult - 1) * 100)}%）！`);
+  return { state: next, result: { ok: true, message: `通过 ${cfg.name}` } };
+}
+
+export function startKaizenProject(prev: FabState, kaizenId: KaizenId): { state: FabState; result: ActionResult } {
+  const proj = KAIZEN_PROJECTS.find(k => k.id === kaizenId);
+  if (!proj) return { state: prev, result: { ok: false, message: '专案不存在' } };
+  if (prev.ops.kaizenCompleted[kaizenId]) {
+    return { state: prev, result: { ok: false, message: '该改善专案已完工生效' } };
+  }
+  if (prev.pipeline.some(p => p.type === 'kaizen' && p.key === kaizenId)) {
+    return { state: prev, result: { ok: false, message: '该专案正在实施中' } };
+  }
+  if (prev.cash < proj.cost) {
+    return { state: prev, result: { ok: false, message: `立项资金不足 ${proj.cost} 亿元` } };
+  }
+  const next = cloneState(prev);
+  next.cash = Number((next.cash - proj.cost).toFixed(2));
+  next.pipeline.push({ type: 'kaizen', key: kaizenId, name: proj.name, monthsLeft: proj.months });
+  appendLog(next, `【Kaizen 立项】启动持续改善专案「${proj.name}」（-${proj.cost}亿，${proj.months}个月生效）。`);
+  return { state: next, result: { ok: true, message: `已立项：${proj.name}` } };
 }
 
 export function setMaterialSupplier(prev: FabState, matId: MaterialId, tier: SupplierTier): FabState {
@@ -448,20 +587,29 @@ export function upgradeCim(prev: FabState): { state: FabState; result: ActionRes
 
 export function upgradeFacilityInfra(
   prev: FabState,
-  kind: 'power' | 'water' | 'vibration'
+  kind: 'power' | 'water' | 'vibration' | 'gas_ehs'
 ): { state: FabState; result: ActionResult } {
   const curLevel =
     kind === 'power'
       ? prev.ops.infra.powerLevel
       : kind === 'water'
         ? prev.ops.infra.waterLevel
-        : prev.ops.infra.vibrationLevel;
+        : kind === 'vibration'
+          ? prev.ops.infra.vibrationLevel
+          : prev.ops.infra.gasEhsLevel;
 
   if (curLevel >= 3) {
     return { state: prev, result: { ok: false, message: '该项厂务基建已达顶级 L3' } };
   }
   const nextLevel = (curLevel + 1) as InfraLevel;
-  const table = kind === 'power' ? POWER_INFRA : kind === 'water' ? WATER_INFRA : VIBRATION_INFRA;
+  const table =
+    kind === 'power'
+      ? POWER_INFRA
+      : kind === 'water'
+        ? WATER_INFRA
+        : kind === 'vibration'
+          ? VIBRATION_INFRA
+          : GAS_EHS_INFRA;
   const cfg = table[nextLevel];
   if (prev.cash < cfg.upgradeCost) {
     return { state: prev, result: { ok: false, message: `基建升级需要 ${cfg.upgradeCost} 亿元` } };
@@ -478,9 +626,13 @@ export function upgradeFacilityInfra(
     next.ops.infra.waterLevel = nextLevel;
     next.ops.infra.waterRecyclePct = WATER_INFRA[nextLevel].recyclePct;
     if (nextLevel === 3) next.reputation = Math.min(100, next.reputation + 5);
-  } else {
+  } else if (kind === 'vibration') {
     next.ops.infra.vibrationLevel = nextLevel;
     next.ops.infra.vibrationUmPerSec = VIBRATION_INFRA[nextLevel].umPerSec;
+  } else {
+    next.ops.infra.gasEhsLevel = nextLevel;
+    next.ops.infra.ehsScore = GAS_EHS_INFRA[nextLevel].ehsBonus;
+    if (nextLevel === 3) next.reputation = Math.min(100, next.reputation + 6);
   }
 
   appendLog(next, `【厂务基建升级】投建「${cfg.name}」（-${cfg.upgradeCost}亿）！`);
@@ -520,6 +672,7 @@ export function spawnRfqsInPlace(state: FabState, count = 1, rng: () => number =
   const unlockedNodes = (Object.keys(state.nodes) as NodeId[]).filter(k => state.nodes[k].unlocked);
   const { installedCap } = getFabCapMetrics(state);
   const cycle = getCycleFactor(state);
+  const certBonus = QA_CERTIFICATIONS[state.ops.qa.certLevel].aspBonusMult;
 
   for (let i = 0; i < count; i++) {
     if (state.rfqs.length >= 5) break;
@@ -531,7 +684,7 @@ export function spawnRfqsInPlace(state: FabState, count = 1, rng: () => number =
 
     const scale = Math.max(1, Math.round(installedCap / 3000));
     const wpm = Math.min(8000, (Math.floor(rng() * 3) + 1) * 1000 + Math.min(3000, scale * 500));
-    const marketPrice = nd.aspUsd * (1 + cycle * nd.cycleBeta);
+    const marketPrice = nd.aspUsd * (1 + cycle * nd.cycleBeta) * certBonus;
     const offerUsd = Math.round(marketPrice * client.priceBias * (0.97 + rng() * 0.08));
     const months = [4, 6, 8][Math.floor(rng() * 3)];
 
@@ -712,13 +865,11 @@ function computeYieldPareto(state: FabState, oeeEff: number): YieldPareto {
   const water = WATER_INFRA[state.ops.infra.waterLevel];
   const vib = VIBRATION_INFRA[state.ops.infra.vibrationLevel];
 
-  // 各缺陷权重随真实厂务基建、老化程度、疲劳度与 CIM 等级动态变化
   let wOverlay = 1.0 * vib.overlayMult * (state.nodes.n20.unlocked ? 1.25 : 0.9);
   let wParticle = 1.0 * water.particleMult * (1 + Math.max(0, 90 - state.ops.avgHealthPct) * 0.035);
   let wDrift = 0.95 * (state.ops.cimLevel === 1 ? 1.15 : state.ops.cimLevel === 2 ? 0.82 : 0.6);
   let wScrap = 0.55 * cim.scrapMult * (1 + Math.max(0, state.ops.fatiguePct - 35) * 0.025 + Math.max(0, 1 - oeeEff) * 1.4);
 
-  // 定向良率攻关可抑制所选帕累托短板
   if (state.ops.defectFocus === 'overlay') wOverlay *= 0.82;
   else if (state.ops.defectFocus === 'particle') wParticle *= 0.82;
   else if (state.ops.defectFocus === 'drift') wDrift *= 0.82;
@@ -746,12 +897,18 @@ export function stepMonth(
   const dispatch = DISPATCH_POLICIES[state.ops.dispatchPolicy];
   const pm = PM_POLICIES[state.ops.pmPolicy];
   const shift = SHIFT_POLICIES[state.ops.shiftPolicy];
+  const salary = SALARY_TIERS[state.ops.salaryTier];
   const cim = CIM_LEVELS[state.ops.cimLevel];
   const power = POWER_INFRA[state.ops.infra.powerLevel];
   const water = WATER_INFRA[state.ops.infra.waterLevel];
   const vib = VIBRATION_INFRA[state.ops.infra.vibrationLevel];
+  const gasEhs = GAS_EHS_INFRA[state.ops.infra.gasEhsLevel];
+  const qaCert = QA_CERTIFICATIONS[state.ops.qa.certLevel];
+  const qaInsp = QA_INSPECTIONS[state.ops.qa.inspectionLevel];
+  const kz = state.ops.kaizenCompleted;
 
-  // 1. 推进在建机台 & 更新运行机台的磨损/老化/健康度
+  // 1. 机台投产与磨损更新（Kaizen 清腔优化减缓 25% 磨损）
+  const wearKaizenMult = kz.chamber_season ? 0.75 : 1.0;
   let healthSum = 0;
   let activeToolCount = 0;
   for (const b of BAYS) {
@@ -766,8 +923,7 @@ export function stepMonth(
         }
       } else {
         slot.ageMonths += 1;
-        const wear = pm.wearPerMonth * (slot.isAlt ? 1.12 : 0.88) * (shift.capMult > 1 ? 1.15 : 1.0);
-        // 标准或严苛 PM 下若健康度滑到 75 左右，日常维护会稳住底部；事后抢修则持续恶化
+        const wear = pm.wearPerMonth * (slot.isAlt ? 1.12 : 0.88) * (shift.capMult > 1 ? 1.15 : 1.0) * wearKaizenMult;
         const floor = state.ops.pmPolicy === 'strict' ? 86 : state.ops.pmPolicy === 'standard' ? 74 : 42;
         slot.health = Number(Math.max(floor, slot.health - wear).toFixed(1));
         healthSum += slot.health;
@@ -777,7 +933,7 @@ export function stepMonth(
   }
   state.ops.avgHealthPct = activeToolCount > 0 ? Number((healthSum / activeToolCount).toFixed(1)) : 100;
 
-  // 2. 推进洁净室与工艺研发
+  // 2. 推进在途洁净室、工艺研发与 Kaizen 持续改善专案
   const remPipe = [];
   for (const p of state.pipeline) {
     p.monthsLeft -= 1;
@@ -791,6 +947,10 @@ export function stepMonth(
         state.nodes[nk].researching = 0;
         appendLog(state, `【工艺解锁】${p.name} 量产验证通过！`);
         spawnRfqsInPlace(state, 1, rng);
+      } else if (p.type === 'kaizen') {
+        const kid = p.key as KaizenId;
+        state.ops.kaizenCompleted[kid] = true;
+        appendLog(state, `【Kaizen 完工！】持续改善专案「${p.name}」正式验收并永久生效！`);
       }
     } else {
       remPipe.push(p);
@@ -798,15 +958,25 @@ export function stepMonth(
   }
   state.pipeline = remPipe;
 
-  // 3. 更新班制疲劳度
+  // 3. 疲劳度、工程师流失率（Turnover）与安全生产天数
   state.ops.fatiguePct = Math.round(Math.min(100, Math.max(0, state.ops.fatiguePct + shift.fatigueDelta)));
+  const rawTurnover = (0.8 + Math.max(0, state.ops.fatiguePct - 35) * 0.06) * salary.turnoverMod;
+  state.ops.turnoverPct = Number(Math.min(9.5, Math.max(0.3, rawTurnover)).toFixed(1));
+  // 若流失率 > 2.8%，每月自动悄悄流失少量工程师
+  if (state.ops.turnoverPct > 2.8) {
+    const lostPe = Math.min(4, Math.floor((state.ops.turnoverPct - 2.0) * 1.1));
+    const lostPie = Math.min(2, Math.floor((state.ops.turnoverPct - 2.2) * 0.6));
+    state.staff.pe = Math.max(20, state.staff.pe - lostPe);
+    state.staff.pie = Math.max(15, state.staff.pie - lostPie);
+  }
+  state.ops.infra.safeDaysStreak += 30;
+  state.ops.infra.ehsScore = Math.min(100, Math.round(gasEhs.ehsBonus + (state.ops.fatiguePct < 45 ? 2 : -4)));
 
-  // 4. 产能、良率帕累托与工段 OEE 计算
+  // 4. 产能、良率帕累托与 OEE
   const { installedCap, immersionCap, bottleneckId } = getFabCapMetrics(state);
   const { oeeEff, pieRatio } = getStaffEfficiency(state, installedCap);
   const cycle = getCycleFactor(state);
 
-  // 检测帕累托最大短板，如果 YE 焦点命中最大短板则良率增速 +20%
   const prevPareto = state.ops.pareto;
   const maxLossVal = Math.max(prevPareto.overlayLoss, prevPareto.particleLoss, prevPareto.driftLoss, prevPareto.scrapLoss);
   const focusHitTop =
@@ -821,17 +991,16 @@ export function stepMonth(
     state.yieldPct = Number(Math.max(yCap, state.yieldPct - 0.8).toFixed(1));
   } else {
     const gap = Math.max(0, yCap - state.yieldPct);
-    const speedMult = dispatch.yieldSpeedMult * (focusHitTop ? 1.2 : 1.0);
+    const speedMult = dispatch.yieldSpeedMult * salary.yieldSpeedMult * (focusHitTop ? 1.2 : 1.0);
     const gain = Math.min(gap, rdObj.speed * speedMult * pieRatio * (0.45 + 0.55 * (gap / 30)));
     state.yieldPct = Number(Math.min(yCap, state.yieldPct + gain).toFixed(1));
   }
   const yieldFrac = state.yieldPct / 100;
 
-  // 健康度与电力等级共同决定整厂有效 OEE 倍率
   const healthOeeMult = Math.min(1.02, Math.max(0.74, 0.72 + (state.ops.avgHealthPct / 100) * 0.30));
   const effectiveOee = Math.min(0.98, 0.94 * oeeEff * healthOeeMult * (1 + power.oeeBonus));
 
-  // 5. 3 大核心耗材价格波动与库存消耗
+  // 5. 3 大耗材波动与库存消耗
   let anyShortage = false;
   let emergencyMatSurcharge = 0;
   let weightedMatPriceMult = 0;
@@ -840,18 +1009,17 @@ export function stepMonth(
     const cfg = MATERIAL_CONFIGS[matId];
     const st = state.ops.materials[matId];
     st.shortageLastMonth = false;
-    // 市场价格指数随硅周期与独立供需波波动 (0.80 ~ 1.28)
     const rawWave = 1.0 + cycle * 0.45 + Math.sin(state.month * 0.42 + cfg.basePriceWavePhase) * 0.12;
     st.priceIndex = Number(Math.min(1.32, Math.max(0.78, rawWave)).toFixed(2));
     const vendorMult = cfg.vendors[st.supplier].priceMult;
-    weightedMatPriceMult += cfg.unitShare * st.priceIndex * vendorMult;
+    const gasDiscount = matId === 'resist' ? gasEhs.gasCostMult : 1.0;
+    weightedMatPriceMult += cfg.unitShare * st.priceIndex * vendorMult * gasDiscount;
 
     const monthlyBurn = Number(Math.max(0.35, effectiveOee * shift.capMult).toFixed(2));
     st.monthsCover = Number(Math.max(0, st.monthsCover - monthlyBurn).toFixed(2));
 
     if (st.monthsCover < 0.8) {
       if (state.ops.autoReplenish) {
-        // 自动安全补货 1.2 个月库存（按当月单价计入月度直接材料，不额外扣囤货现金）
         st.monthsCover = Number((st.monthsCover + 1.2).toFixed(2));
       } else if (st.monthsCover <= 0.05) {
         anyShortage = true;
@@ -864,8 +1032,12 @@ export function stepMonth(
   }
 
   const shortageCapMult = anyShortage ? 0.88 : 1.0;
-  const maxStartCap = Math.round(installedCap * effectiveOee * dispatch.capMult * shift.capMult * shortageCapMult);
-  const max20StartCap = Math.round(immersionCap * effectiveOee * dispatch.capMult * shift.capMult * shortageCapMult);
+  const lithoKaizenMult = kz.litho_recipe ? 1.06 : 1.0;
+  const mpwCapMult = state.ops.qa.mpwEnabled ? 0.97 : 1.0;
+  const totalCapMult = effectiveOee * dispatch.capMult * shift.capMult * shortageCapMult * lithoKaizenMult * mpwCapMult;
+
+  const maxStartCap = Math.round(installedCap * totalCapMult);
+  const max20StartCap = Math.round(immersionCap * totalCapMult);
 
   // 6. 合约交付
   let remStart = maxStartCap;
@@ -910,7 +1082,7 @@ export function stepMonth(
   }
   state.contracts = nextContracts;
 
-  // 7. 现货消化
+  // 7. 现货消化（享品保认证溢价）
   const spotDemandRatio = Math.min(0.96, Math.max(0.55, 0.80 + cycle * 0.6));
   const spotStart = Math.round(remStart * spotDemandRatio);
   const mix = getNormalizedMix(state);
@@ -927,18 +1099,18 @@ export function stepMonth(
   const utilPct = installedCap > 0 ? Math.min(1.08, totalStart / installedCap) : 0;
   const effectiveWpm = Math.round(totalStart * yieldFrac);
 
-  // 8. 工厂物理学 KPI（Little's Law: WIP = Throughput * CycleTime）& 厂务水电微振遥测
-  const avgSteps =
-    totalStart > 0 ? (usedW55 * 280 + usedW28 * 360 + usedW20 * 440) / totalStart : 300;
+  // 8. 工厂物理学、厂务遥测、品保 DPPM/RMA、MPW 拼片与竞品份额
+  const avgSteps = totalStart > 0 ? (usedW55 * 280 + usedW28 * 360 + usedW20 * 440) / totalStart : 300;
   const congestionFactor = utilPct > 0.88 ? 1 + (utilPct - 0.88) * 2.2 : 1.0;
   const baseCtDays = 36 + (avgSteps - 280) * 0.06;
-  state.ops.cycleTimeDays = Number((baseCtDays * congestionFactor * dispatch.cycleTimeMult * cim.cycleTimeMult).toFixed(1));
+  const ohtKaizenMult = kz.oht_routing ? 0.90 : 1.0;
+  state.ops.cycleTimeDays = Number((baseCtDays * congestionFactor * dispatch.cycleTimeMult * cim.cycleTimeMult * ohtKaizenMult).toFixed(1));
   state.ops.wipWafers = Math.round((totalStart / 30) * state.ops.cycleTimeDays);
   state.ops.monthlyKMoves = Math.round((totalStart * avgSteps) / 1000);
 
-  // 厂务遥测：峰值电力 (MW) 与超纯水用量 (吨/天)
+  const ffuMult = kz.ffu_smart ? 0.86 : 1.0;
   state.ops.infra.peakPowerMw = Number(
-    (6.2 + (installedCap / 20000) * 35.5 * (0.42 + 0.58 * Math.min(1, utilPct)) * power.powerCostMult).toFixed(1)
+    (6.2 + (installedCap / 20000) * 35.5 * (0.42 + 0.58 * Math.min(1, utilPct)) * power.powerCostMult * ffuMult).toFixed(1)
   );
   state.ops.infra.upwTonsPerDay = Math.round(
     (880 + (installedCap / 20000) * 6900 * (0.35 + 0.65 * Math.min(1, utilPct))) *
@@ -947,7 +1119,26 @@ export function stepMonth(
   state.ops.infra.waterRecyclePct = water.recyclePct;
   state.ops.infra.vibrationUmPerSec = vib.umPerSec;
 
-  // 各工段独立 OEE 与 WIP 分布
+  // DPPM 与 RMA 客诉退货核算
+  const rawDppm = Math.max(15, (100 - state.yieldPct) * 6.5 * qaInsp.dppmMult * qaCert.rmaMult);
+  state.ops.qa.dppm = Math.round(rawDppm);
+
+  // MPW 多项目晶圆拼片 NRE 收入与客户孵化
+  let mpwRev = 0;
+  if (state.ops.qa.mpwEnabled) {
+    const nodeMult = state.nodes.n20.unlocked ? 1.55 : state.nodes.n28.unlocked ? 1.25 : 1.0;
+    mpwRev = Number(((0.18 + (state.reputation / 100) * 0.14) * nodeMult).toFixed(2));
+    state.reputation = Math.min(100, state.reputation + 0.4);
+    if (state.month % 3 === 0) spawnRfqsInPlace(state, 1, rng);
+  }
+  state.ops.qa.lastMpwRevenue = mpwRev;
+
+  // 竞品市场份额更新
+  const compInfo = buildCompetitors(state.month, cycle, effectiveWpm);
+  state.ops.competitors = compInfo.competitors;
+  state.ops.myMarketSharePct = compInfo.mySharePct;
+
+  // 各工段 OEE / WIP
   let oeeSum = 0;
   let oeeCount = 0;
   for (const b of BAYS) {
@@ -978,26 +1169,40 @@ export function stepMonth(
   state.ops.avgOeePct = oeeCount > 0 ? Number((oeeSum / oeeCount).toFixed(1)) : 0;
   state.ops.pareto = computeYieldPareto(state, oeeEff);
 
-  // 9. 财务损益表核算
-  const spotP55 = (NODES.n55.aspUsd * (1 + cycle * NODES.n55.cycleBeta) * 0.90 * FX_RATE) / 1e8;
-  const spotP28 = (NODES.n28.aspUsd * (1 + cycle * NODES.n28.cycleBeta) * 0.90 * FX_RATE) / 1e8;
-  const spotP20 = (NODES.n20.aspUsd * (1 + cycle * NODES.n20.cycleBeta) * 0.90 * FX_RATE) / 1e8;
+  // 9. 完整月度财务核算
+  const spotP55 = (NODES.n55.aspUsd * (1 + cycle * NODES.n55.cycleBeta) * 0.90 * qaCert.aspBonusMult * FX_RATE) / 1e8;
+  const spotP28 = (NODES.n28.aspUsd * (1 + cycle * NODES.n28.cycleBeta) * 0.90 * qaCert.aspBonusMult * FX_RATE) / 1e8;
+  const spotP20 = (NODES.n20.aspUsd * (1 + cycle * NODES.n20.cycleBeta) * 0.90 * qaCert.aspBonusMult * FX_RATE) / 1e8;
   const spotRev = (s55 * spotP55 + s28 * spotP28 + s20 * spotP20) * yieldFrac;
 
-  const revenue = Math.max(0, contractRev + spotRev - penalty);
+  const grossRev = contractRev + spotRev + mpwRev;
+  // RMA 客诉退货索赔（DPPM 越高、抽检越松，退货扣款越重）
+  const rmaRate = Math.max(0.001, (state.ops.qa.dppm / 10000) * 1.15);
+  const rmaCost = Number((grossRev * rmaRate).toFixed(3));
+  state.ops.qa.lastRmaCost = rmaCost;
+  state.reputation = Math.min(100, Math.max(15, state.reputation + qaInsp.repDelta));
+
+  const revenue = Math.max(0, grossRev - penalty - rmaCost);
+
+  const acidKaizenMult = kz.acid_reclaim ? 0.92 : 1.0;
   const rawMatCost =
     (usedW55 * NODES.n55.matCostPerW + usedW28 * NODES.n28.matCostPerW + usedW20 * NODES.n20.matCostPerW) *
-    state.matCostMult;
+    state.matCostMult *
+    acidKaizenMult;
   const matCost = rawMatCost * (weightedMatPriceMult + emergencyMatSurcharge);
 
+  const qaTestCost = (installedCap / 10000) * qaInsp.costPer10kWpm;
   const altRatio = state.stats.altCount / Math.max(1, state.stats.newCount + state.stats.altCount);
-  const utilityMult = (power.powerCostMult * 0.65 + water.waterCostMult * 0.35) * shift.powerMult;
+  const utilityMult = (power.powerCostMult * 0.65 + water.waterCostMult * 0.35) * shift.powerMult * ffuMult;
   const powerMaint =
     (installedCap / 20000) *
-    (0.14 * utilityMult + 0.10 * utilPct * pm.maintCostMult) *
-    (1 + altRatio * 0.15);
+      (0.14 * utilityMult + 0.10 * utilPct * pm.maintCostMult) *
+      (1 + altRatio * 0.15) +
+    qaTestCost;
   const laborCost =
-    STAFF_ROLES.reduce((sum, r) => sum + state.staff[r.id] * r.salaryPerMonth, 0) * shift.laborMult;
+    STAFF_ROLES.reduce((sum, r) => sum + state.staff[r.id] * r.salaryPerMonth, 0) *
+    shift.laborMult *
+    salary.costMult;
   const depreciation = state.equipAssetCost / 72 + state.fabAssetCost / 240;
   const rdCost = rdObj.cost;
   const interest = (state.debt * 0.045) / 12;
@@ -1010,7 +1215,7 @@ export function stepMonth(
   state.reputation = Math.round(state.reputation);
 
   state.lastPnl = {
-    revenue, contractRev, spotRev, penalty, matCost, powerMaint, laborCost,
+    revenue, contractRev, spotRev, mpwRev, penalty, rmaCost, matCost, powerMaint, laborCost,
     depreciation, rdCost, interest, totalCost, netProfit, cashflow,
     effectiveWpm, rawCap: installedCap, utilPct
   };

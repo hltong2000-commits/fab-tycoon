@@ -16,10 +16,13 @@ import {
   setDefectFocus,
   setDispatchPolicy,
   setMaterialSupplier,
+  setMpwEnabled,
+  startKaizenProject,
   startNodeResearch,
   stepMonth,
   upgradeCim,
-  upgradeFacilityInfra
+  upgradeFacilityInfra,
+  upgradeQaCertification
 } from './simulation';
 import type { BayId, DefectFocus, FabState, MaterialId, ScenarioId } from './types';
 
@@ -82,7 +85,7 @@ function runSmartCeoDecisions(prev: FabState, rng: () => number): FabState {
     s.cash = Number((s.cash - 15).toFixed(2));
   }
 
-  // 4. 精细化运营调控：帕累托定向攻关 + 国产耗材控本 + 老化大修 + 厂务基建升级
+  // 4. 精细化运营：帕累托定向攻关 + MPW 拼片 + QA 认证 + Kaizen + 厂务基建
   const p = s.ops.pareto;
   const pairs: Array<[DefectFocus, number]> = [
     ['overlay', p.overlayLoss],
@@ -99,11 +102,24 @@ function runSmartCeoDecisions(prev: FabState, rng: () => number): FabState {
       s = setMaterialSupplier(s, mId, 'domestic');
     }
     s = setDispatchPolicy(s, 'bottleneck');
+    s = setMpwEnabled(s, true);
+  }
+  // 良率达标且资金允许时考取工业/车规认证拿高溢价
+  if (s.ops.qa.certLevel === 'consumer' && s.yieldPct >= 70 && s.cash > 16) {
+    s = upgradeQaCertification(s).state;
+  } else if (s.ops.qa.certLevel === 'industrial' && s.yieldPct >= 78 && s.cash > 20) {
+    s = upgradeQaCertification(s).state;
+  }
+  // 立项高回报 Kaizen（光刻吞吐 +6%、边缘良率 +1.8%）
+  if (!s.ops.kaizenCompleted.litho_recipe && s.cash > 20) {
+    s = startKaizenProject(s, 'litho_recipe').state;
+  }
+  if (!s.ops.kaizenCompleted.edge_die && s.cash > 22) {
+    s = startKaizenProject(s, 'edge_die').state;
   }
   if (s.ops.avgHealthPct < 80 && s.cash > 12) {
     s = overhaulAgingTools(s, 80).state;
   }
-  // 资金充裕时升级双回路电力、VC-D 防微振与 CIM L2
   if (s.ops.infra.powerLevel === 1 && s.cash > 24) {
     s = upgradeFacilityInfra(s, 'power').state;
   }
