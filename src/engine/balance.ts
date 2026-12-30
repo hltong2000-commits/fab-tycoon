@@ -1,10 +1,12 @@
 import { SCENARIOS, SUBSIDIES } from './scenarios';
 import {
+  borrowBankLoan,
   buyIntoSlot,
   claimSubsidy,
   cloneState,
   createInitialState,
   expandCleanroom,
+  factorAccountsReceivable,
   getFabCapMetrics,
   getLoanLimit,
   getPendingEvent,
@@ -12,6 +14,8 @@ import {
   getToolEffectiveCost,
   negotiateRfq,
   overhaulAgingTools,
+  raiseEquityRound,
+  repayBankLoan,
   resolvePendingEvent,
   setDefectFocus,
   setDispatchPolicy,
@@ -20,6 +24,7 @@ import {
   startKaizenProject,
   startNodeResearch,
   stepMonth,
+  toggleFxHedging,
   upgradeCim,
   upgradeFacilityInfra,
   upgradeQaCertification
@@ -38,6 +43,7 @@ export interface BalanceReport {
   avgFinalCash: number;
   avgPeakDebt: number;
   avgFinalWpm: number;
+  avgGrossMarginPct: number;
 }
 
 function mulberry32(seed: number): () => number {
@@ -56,33 +62,47 @@ const CORE_BAYS: BayId[] = ['litho', 'etch', 'dep', 'metro', 'wet'];
 function runSmartCeoDecisions(prev: FabState, rng: () => number): FabState {
   let s = cloneState(prev);
 
-  // 1. 突发事件决策
+  // 1. 突发经营事件决策
   const ev = getPendingEvent(s);
   if (ev) {
     const choiceIdx = s.cash > 16 ? 0 : Math.min(ev.options.length - 1, 1);
     s = resolvePendingEvent(s, choiceIdx).state;
   }
 
-  // 2. 申领达标补贴
+  // 2. 申领达标产业政策补贴
   for (const sub of SUBSIDIES) {
     if (!s.claimedSubsidies[sub.id] && sub.check(s)) {
       s = claimSubsidy(s, sub.id).state;
     }
   }
 
-  // 3. 融资与还债（满产后积极还贷压降月息）
-  if (s.cash < 18 && s.equityRoundsLeft > 0) {
-    s.equityRoundsLeft -= 1;
-    s.cash = Number((s.cash + 25).toFixed(2));
+  // 3. CFO 现金流与营运资金管理（AR 保理 + 套保 + 股权增资 + 银团借还）
+  if (!s.finance.fxHedged && s.finance.fxRate < 7.12) {
+    s = toggleFxHedging(s);
   }
-  while (s.cash < 14 && s.debt + 15 <= getLoanLimit(s)) {
-    s.debt += 15;
-    s.cash = Number((s.cash + 15).toFixed(2));
+  if (s.cash < 14 && s.finance.accountsReceivable >= 1.2) {
+    const fac = factorAccountsReceivable(s);
+    if (fac.result.ok) s = fac.state;
   }
-  const repayThreshold = s.cleanroomCap >= 25000 ? 24 : 42;
+  const upcomingCapex = s.finance.balanceSheet.committedCapex;
+  if (s.cash - upcomingCapex * 0.5 < 16 && s.equityRoundsLeft > 0) {
+    const eq = raiseEquityRound(s);
+    if (eq.result.ok) s = eq.state;
+  }
+  while (
+    s.cash - upcomingCapex * 0.5 < 13 &&
+    !s.finance.covenants.creditLineFrozen &&
+    s.debt + 15 <= getLoanLimit(s)
+  ) {
+    const br = borrowBankLoan(s, 15);
+    if (br.result.ok) s = br.state;
+    else break;
+  }
+  const repayThreshold = s.cleanroomCap >= 25000 ? 22 + upcomingCapex * 0.6 : 40 + upcomingCapex * 0.6;
   while (s.cash > repayThreshold && s.debt >= 15) {
-    s.debt -= 15;
-    s.cash = Number((s.cash - 15).toFixed(2));
+    const rp = repayBankLoan(s, 15);
+    if (rp.result.ok) s = rp.state;
+    else break;
   }
 
   // 4. 精细化运营：帕累托定向攻关 + MPW 拼片 + QA 认证 + Kaizen + 厂务基建
@@ -104,13 +124,11 @@ function runSmartCeoDecisions(prev: FabState, rng: () => number): FabState {
     s = setDispatchPolicy(s, 'bottleneck');
     s = setMpwEnabled(s, true);
   }
-  // 良率达标且资金允许时考取工业/车规认证拿高溢价
   if (s.ops.qa.certLevel === 'consumer' && s.yieldPct >= 70 && s.cash > 16) {
     s = upgradeQaCertification(s).state;
   } else if (s.ops.qa.certLevel === 'industrial' && s.yieldPct >= 78 && s.cash > 20) {
     s = upgradeQaCertification(s).state;
   }
-  // 立项高回报 Kaizen（光刻吞吐 +6%、边缘良率 +1.8%）
   if (!s.ops.kaizenCompleted.litho_recipe && s.cash > 20) {
     s = startKaizenProject(s, 'litho_recipe').state;
   }
@@ -130,35 +148,50 @@ function runSmartCeoDecisions(prev: FabState, rng: () => number): FabState {
     s = upgradeCim(s).state;
   }
 
-  // 5. 工艺研发与产品结构
-  if (!s.nodes.n28.unlocked && s.nodes.n28.researching === 0 && s.cash > 12) {
+  // 5. 工艺研发与按独立良率渐进调整产品结构（避免低良率先进节点盲目放量吞噬现金流！）
+  if (!s.nodes.n28.unlocked && s.nodes.n28.researching === 0 && s.cash > 14) {
     s = startNodeResearch(s, 'n28').state;
   }
-  if (s.nodes.n28.unlocked && !s.nodes.n20.unlocked && s.nodes.n20.researching === 0 && s.cash > 16) {
+  if (s.nodes.n28.unlocked && !s.nodes.n20.unlocked && s.nodes.n20.researching === 0 && s.cash > 18) {
     s = startNodeResearch(s, 'n20').state;
   }
-  s.mix = {
-    n55: s.nodes.n20.unlocked ? 10 : s.nodes.n28.unlocked ? 25 : 100,
-    n28: s.nodes.n28.unlocked ? (s.nodes.n20.unlocked ? 30 : 75) : 0,
-    n20: s.nodes.n20.unlocked ? 60 : 0
-  };
-  s.rdLevel = s.yieldPct < 86 ? 2 : 1;
 
-  // 6. 洁净室扩建至 25k
+  const hasImm = s.slots.immersion.filter(x => x?.status === 'active').length > 0;
+  let mix20 = 0;
+  let mix28 = 0;
+  if (s.nodes.n20.unlocked && hasImm) {
+    mix20 = s.nodes.n20.yieldPct >= 72 ? 55 : s.nodes.n20.yieldPct >= 58 ? 25 : 10;
+  }
+  if (s.nodes.n28.unlocked) {
+    const cap28 = 100 - mix20;
+    mix28 = s.nodes.n28.yieldPct >= 72 ? Math.min(cap28, mix20 >= 50 ? 35 : 75) : Math.min(cap28, 25);
+  }
+  const mix55 = Math.max(0, 100 - mix20 - mix28);
+  s.mix = { n55: mix55, n28: mix28, n20: mix20 };
+
+  const minUnlockedYield = Math.min(
+    s.nodes.n55.yieldPct,
+    s.nodes.n28.unlocked ? s.nodes.n28.yieldPct : 100,
+    s.nodes.n20.unlocked ? s.nodes.n20.yieldPct : 100
+  );
+  s.rdLevel = minUnlockedYield < 84 ? 2 : 1;
+
+  // 6. 洁净室扩建至 25k（预留设备分期流动性安全垫）
   const unlockedSlots = Math.min(10, Math.floor(s.cleanroomCap / 2500));
   const minPlannedSlots = Math.min(
     ...CORE_BAYS.map(b => s.slots[b].filter(x => x !== null).length)
   );
+  const freeLiquidity = s.cash - s.finance.balanceSheet.committedCapex * 0.65;
   if (
     s.cleanroomCap < 25000 &&
     !s.pipeline.some(x => x.type === 'cleanroom') &&
     minPlannedSlots >= unlockedSlots - 1 &&
-    s.cash >= 16
+    freeLiquidity >= 14
   ) {
     s = expandCleanroom(s).state;
   }
 
-  // 7. 补齐短板机台
+  // 7. 补齐短板机台（考虑 30/50/20 分期付款未来的现金流占用！）
   for (let round = 0; round < 3; round++) {
     let minBay: BayId = 'litho';
     let minCount = Infinity;
@@ -170,8 +203,9 @@ function runSmartCeoDecisions(prev: FabState, rng: () => number): FabState {
       }
     }
     if (minCount < unlockedSlots) {
-      const cost = getToolEffectiveCost(s, minBay, true);
-      if (s.cash >= cost + 8) {
+      const fullCost = getToolEffectiveCost(s, minBay, true);
+      const liq = s.cash - s.finance.balanceSheet.committedCapex * 0.65;
+      if (liq >= fullCost * 0.75 + 7) {
         const res = buyIntoSlot(s, minBay, minCount, true);
         if (res.result.ok) s = res.state;
         else break;
@@ -187,20 +221,22 @@ function runSmartCeoDecisions(prev: FabState, rng: () => number): FabState {
   const immPlanned = s.slots.immersion.filter(x => x !== null).length;
   if ((s.nodes.n20.unlocked || s.nodes.n20.researching > 0) && immPlanned < 3) {
     const immCost = getToolEffectiveCost(s, 'immersion', true);
-    if (s.cash >= immCost + 10) {
+    const liq = s.cash - s.finance.balanceSheet.committedCapex * 0.65;
+    if (liq >= immCost * 0.8 + 8) {
       const res = buyIntoSlot(s, 'immersion', immPlanned, true);
       if (res.result.ok) s = res.state;
     }
   }
 
-  // 9. 人员配齐与合约签约
+  // 9. 人员配齐与合约签约（核对对应节点独立良率！）
   const { installedCap } = getFabCapMetrics(s);
   s.staff = getRecommendedStaff(installedCap);
 
   const estGoodCap = Math.round(installedCap * (s.yieldPct / 100));
   let contracted = s.contracts.reduce((sum, c) => sum + c.wpm, 0);
   for (const r of [...s.rfqs]) {
-    if (r.minYield <= s.yieldPct + 4 && contracted + r.wpm <= estGoodCap * 0.95) {
+    const nodeYield = s.nodes[r.nodeKey].yieldPct;
+    if (r.minYield <= nodeYield + 5 && contracted + r.wpm <= estGoodCap * 0.92) {
       if (r.nodeKey === 'n20' && s.slots.immersion.filter(x => x?.status === 'active').length === 0) {
         continue;
       }
@@ -224,22 +260,28 @@ export function runMonteCarloBalance(
   let sumFinalCash = 0;
   let sumPeakDebt = 0;
   let sumFinalWpm = 0;
+  let sumGrossMargin = 0;
 
   for (let i = 0; i < runs; i++) {
     const rng = mulberry32(202601 + i * 7919 + scenarioId.length * 131);
     let s = createInitialState(scenarioId, rng);
     let peakDebt = 0;
+    let firstMilestoneMonth = 0;
 
     for (let m = 0; m < maxMonths; m++) {
       s = runSmartCeoDecisions(s, rng);
       s = stepMonth(s, rng, true);
       if (s.debt > peakDebt) peakDebt = s.debt;
-      if (s.won || s.lost) break;
+      if (s.won && firstMilestoneMonth === 0) {
+        firstMilestoneMonth = s.month - 1;
+        break;
+      }
+      if (s.lost) break;
     }
 
     if (s.won) {
       wins += 1;
-      sumWinMonth += s.month - 1;
+      sumWinMonth += firstMilestoneMonth;
     } else if (s.lost) {
       bankruptcies += 1;
     } else {
@@ -248,6 +290,7 @@ export function runMonteCarloBalance(
     sumFinalCash += s.cash;
     sumPeakDebt += peakDebt;
     sumFinalWpm += s.lastPnl.effectiveWpm;
+    sumGrossMargin += s.lastPnl.grossMarginPct;
   }
 
   return {
@@ -261,6 +304,7 @@ export function runMonteCarloBalance(
     avgWinMonth: wins > 0 ? Number((sumWinMonth / wins).toFixed(1)) : 0,
     avgFinalCash: Number((sumFinalCash / runs).toFixed(1)),
     avgPeakDebt: Number((sumPeakDebt / runs).toFixed(1)),
-    avgFinalWpm: Math.round(sumFinalWpm / runs)
+    avgFinalWpm: Math.round(sumFinalWpm / runs),
+    avgGrossMarginPct: Number((sumGrossMargin / runs).toFixed(1))
   };
 }

@@ -34,9 +34,21 @@ export const BAYS: BayConfig[] = [
 ];
 
 export const NODES: Record<NodeId, NodeConfig> = {
-  n55: { id: 'n55', name: '55nm NOR Flash', tag: '工控/IoT', aspUsd: 1350, matCostPerW: 0.000016, rdCost: 0, rdMonths: 0, cycleBeta: 0.6 },
-  n28: { id: 'n28', name: '28nm SLC NAND', tag: '车规/模组', aspUsd: 1880, matCostPerW: 0.000022, rdCost: 3.0, rdMonths: 4, cycleBeta: 0.9 },
-  n20: { id: 'n20', name: '20nm 利基 DRAM', tag: '高毛利 · 需ArF-i', aspUsd: 2620, matCostPerW: 0.000030, rdCost: 6.0, rdMonths: 6, cycleBeta: 1.35 }
+  n55: {
+    id: 'n55', name: '55nm NOR Flash', tag: '工控/IoT 现金牛',
+    aspUsd: 1350, matCostPerW: 0.000016, rdCost: 0, rdMonths: 0, cycleBeta: 0.6,
+    initialYield: 62.0, yieldDifficulty: 1.0
+  },
+  n28: {
+    id: 'n28', name: '28nm SLC NAND', tag: '车规/模组主力',
+    aspUsd: 1880, matCostPerW: 0.000022, rdCost: 3.0, rdMonths: 4, cycleBeta: 0.9,
+    initialYield: 48.0, yieldDifficulty: 1.25
+  },
+  n20: {
+    id: 'n20', name: '20nm 利基 DRAM', tag: '高毛利 · 爬坡最陡',
+    aspUsd: 2620, matCostPerW: 0.000030, rdCost: 6.0, rdMonths: 6, cycleBeta: 1.35,
+    initialYield: 38.0, yieldDifficulty: 1.55
+  }
 };
 
 export const FABLESS_CLIENTS: Array<{

@@ -15,7 +15,8 @@ export const EVENT_CATEGORY_LABELS: Record<EventCategory, string> = {
   market: '市场与客户博弈',
   hr: '人才与组织',
   policy: '资本与产业政策',
-  tech: '工艺与设备奇遇'
+  tech: '工艺与设备奇遇',
+  finance: '财务、账期与公司治理'
 };
 
 export const SEMICONDUCTOR_EVENTS: FabEvent[] = [
@@ -572,6 +573,308 @@ export const SEMICONDUCTOR_EVENTS: FabEvent[] = [
         label: '顺便自查本厂特气安全阀防患未然',
         hint: '现金 -0.6 亿，口碑 +6，新增 1 份询盘',
         apply: s => { s.cash = Number((s.cash - 0.6).toFixed(2)); s.reputation = clampRep(s.reputation + 6); spawnRfqsInPlace(s, 1); appendLog(s, '开展全厂特气安全排查，赢得大客户安心转单。'); }
+      }
+    ]
+  },
+
+  // ============== 7. 财务、账期、商业谈判与公司治理 (10个真实经营挑战) ==============
+  {
+    id: 'ev_apr_squeeze',
+    category: 'finance',
+    title: '核心大客户要求执行年度降价（APR -8%）',
+    desc: '进入年度框架协议续签窗口，采购部强势提出：若明年不降价 8%，将把 40% 的 28nm/55nm 份额转给台系代工厂。',
+    options: [
+      {
+        label: '妥协让利 6% 换取对方保底长约续签',
+        hint: '现有生效合约均价下调 6%，但口碑 +5、董事会认可稳健保稼动率（信心 +4）',
+        apply: s => {
+          s.contracts.forEach(c => { c.priceUsd = Math.round(c.priceUsd * 0.94); });
+          s.reputation = clampRep(s.reputation + 5);
+          s.finance.boardConfidence = Math.min(100, s.finance.boardConfidence + 4);
+          appendLog(s, '接受大客户 6% 年降以锁定产能稼动率，口碑 +5。');
+        }
+      },
+      {
+        label: '以“提供更快交期与高良率”为筹码拒绝大幅降价',
+        hint: '守住报价不降，但口碑 -4、部分客户可能流失（若当前良率 ≥ 82% 则反而加分）',
+        apply: s => {
+          if (s.yieldPct >= 82) {
+            s.reputation = clampRep(s.reputation + 2);
+            appendLog(s, '凭借 ≥82% 优异良率硬气守住报价，赢得客户尊重！');
+          } else {
+            s.reputation = clampRep(s.reputation - 5);
+            if (s.contracts.length > 0) s.contracts.pop();
+            appendLog(s, '拒绝年降但良率筹码不足，流失 1 份主力合约！');
+          }
+        }
+      }
+    ]
+  },
+  {
+    id: 'ev_ar_extension',
+    category: 'finance',
+    title: '下游大客户资金趋紧：要求账期从 Net 60 延至 Net 120',
+    desc: '多家模组设计客户因终端回款缓慢，联名发函申请延长晶圆代工结算账期，直接考验你的营运资金（Working Capital）。',
+    options: [
+      {
+        label: '同意宽限账期，维系长期绑定关系',
+        hint: '应收账款回款周期拉长（30天池转入90天池），但客户满意度与口碑 +6',
+        apply: s => {
+          const shift = Number((s.finance.arBucket30 * 0.65).toFixed(2));
+          s.finance.arBucket30 = Number((s.finance.arBucket30 - shift).toFixed(2));
+          s.finance.arBucket90 = Number((s.finance.arBucket90 + shift).toFixed(2));
+          s.reputation = clampRep(s.reputation + 6);
+          appendLog(s, `宽限大客户账期，${shift} 亿应收延后至 90 天回款，口碑 +6。`);
+        }
+      },
+      {
+        label: '坚持现款/短账期，对提前回款给予 2% 现金折扣',
+        hint: '立刻加速回笼部分应收款（现金 +1.2 亿、AR -1.3 亿），轻微折损毛利',
+        apply: s => {
+          const collect = Math.min(s.finance.accountsReceivable, 1.3);
+          const cashIn = Number((collect * 0.96).toFixed(2));
+          s.finance.arBucket60 = Math.max(0, Number((s.finance.arBucket60 - collect * 0.5).toFixed(2)));
+          s.finance.arBucket90 = Math.max(0, Number((s.finance.arBucket90 - collect * 0.5).toFixed(2)));
+          s.cash = Number((s.cash + cashIn).toFixed(2));
+          appendLog(s, `推行 2% 早付折扣，加速回笼应收款 +${cashIn} 亿保现金流。`);
+        }
+      }
+    ]
+  },
+  {
+    id: 'ev_fx_shock',
+    category: 'finance',
+    title: '美元兑人民币汇率突发急跌 4%！',
+    desc: '美联储降息引发人民币快速升值，你的美元计价晶圆代工营收折算人民币缩水，CFO 紧急请示汇率应对方案。',
+    options: [
+      {
+        label: '立刻签约银行远期结汇套保锁汇',
+        hint: '开启外汇套保锁定 7.20 汇率，支付一次性建仓费 -0.4 亿',
+        apply: s => {
+          s.cash = Number((s.cash - 0.4).toFixed(2));
+          s.finance.fxHedged = true;
+          appendLog(s, '签约银行远期结汇套保（-0.4亿），隔离后续汇率波动风险。');
+        }
+      },
+      {
+        label: '保持敞口，趁美元走弱加速偿还进口耗材美元货款',
+        hint: '直接材料成本小幅下降 3%，但汇率短期下探至 6.92',
+        apply: s => {
+          s.finance.fxRate = 6.92;
+          s.matCostMult = Number((s.matCostMult * 0.97).toFixed(3));
+          appendLog(s, '未做套保，借美元走弱压低进口材料成本 3%，汇率探至 6.92。');
+        }
+      }
+    ]
+  },
+  {
+    id: 'ev_gov_vow_audit',
+    category: 'finance',
+    title: '地方政府产投对赌协议中期核查',
+    desc: '建厂初期签署的招商引资协议规定了产值、就业与本地配套率指标，管委会审计组进场评估履约情况。',
+    options: [
+      {
+        label: '加速本地化采购并提交增资扩产承诺书',
+        hint: '若国产/二手设备占比 ≥ 40% 或产出 ≥ 10k 获奖励 +3.5 亿，否则缴纳履约整改金 -1.5 亿',
+        apply: s => {
+          const domPct = s.stats.altCount / Math.max(1, s.stats.newCount + s.stats.altCount);
+          if (domPct >= 0.4 || s.lastPnl.effectiveWpm >= 10000) {
+            s.cash = Number((s.cash + 3.5).toFixed(2));
+            s.finance.boardConfidence = Math.min(100, s.finance.boardConfidence + 8);
+            appendLog(s, '高标准通过产投对赌中期核查，获追加财政兑现 +3.5 亿！');
+          } else {
+            s.cash = Number((s.cash - 1.5).toFixed(2));
+            s.finance.boardConfidence = Math.max(15, s.finance.boardConfidence - 6);
+            appendLog(s, '产值与本地化暂未达对赌节点，退回部分补贴 -1.5 亿并申请展期。');
+          }
+        }
+      },
+      {
+        label: '主动申请对赌条款展期一年，承诺提高车规/高附加值占比',
+        hint: '无现金支出，但董事会信心小幅回落 -3',
+        apply: s => {
+          s.finance.boardConfidence = Math.max(15, s.finance.boardConfidence - 3);
+          appendLog(s, '向地方产投申请对赌考核展期一年，暂免现金违约。');
+        }
+      }
+    ]
+  },
+  {
+    id: 'ev_bank_covenant_review',
+    category: 'finance',
+    title: '银团季度贷后风控审查：要求压降财务杠杆',
+    desc: '牵头行认为当前半导体行业重资产风险偏高，要求你证明现金偿债能力或提前归还部分设备抵押贷款。',
+    options: [
+      {
+        label: '主动归还 10 亿元银团本金展示偿债实力',
+        hint: '若现金够则负债 -10 亿、信用与董事会信心大增 +8；不够则仅付 1 亿手续费',
+        apply: s => {
+          const repay = Math.min(10, s.debt);
+          if (repay > 0 && s.cash >= repay + 4) {
+            s.debt = Number((s.debt - repay).toFixed(2));
+            s.cash = Number((s.cash - repay).toFixed(2));
+            s.finance.boardConfidence = Math.min(100, s.finance.boardConfidence + 8);
+            appendLog(s, `提前偿还银团本金 ${repay} 亿，银行授信评级稳固！`);
+          } else {
+            s.cash = Number((s.cash - 1.0).toFixed(2));
+            appendLog(s, '与银团达成豁免协议，支付 1.0 亿风控展期手续费。');
+          }
+        }
+      },
+      {
+        label: '提交未来 12 个月 LTA 长约订单簿说服银团维持授信',
+        hint: '若已签合约 ≥ 2 份则免费通过；否则被扣 0.8 亿风险保证金',
+        apply: s => {
+          if (s.contracts.length >= 2) {
+            s.finance.boardConfidence = Math.min(100, s.finance.boardConfidence + 5);
+            appendLog(s, '凭借充足客户合约簿顺利通过银团贷后风控审查！');
+          } else {
+            s.cash = Number((s.cash - 0.8).toFixed(2));
+            s.finance.boardConfidence = Math.max(15, s.finance.boardConfidence - 5);
+            appendLog(s, '合约覆盖不足，被迫缴纳 0.8 亿银团风险保证金。');
+          }
+        }
+      }
+    ]
+  },
+  {
+    id: 'ev_20nm_yield_wall',
+    category: 'finance',
+    title: '先进存储节点良率爬坡遇到“深孔电容刻蚀瓶颈”',
+    desc: '新工艺节点在量产爬坡阶段卡在良率平台期，报废率居高不下，每月都在吞噬成熟节点的盈利。',
+    options: [
+      {
+        label: '重金聘请原厂驻场工艺专家联合攻关',
+        hint: '现金 -2.0 亿，28nm/20nm 节点独立良率各跃升 +6.5%！',
+        apply: s => {
+          s.cash = Number((s.cash - 2.0).toFixed(2));
+          s.nodes.n28.yieldPct = clampYield(s.nodes.n28.yieldPct + 6.5);
+          s.nodes.n20.yieldPct = clampYield(s.nodes.n20.yieldPct + 6.5);
+          appendLog(s, '原厂专家驻场攻克深孔刻蚀难题，28nm/20nm 良率飙升 +6.5%！');
+        }
+      },
+      {
+        label: '暂停新节点工程片盲目放量，先靠内部 PIE 慢慢摸索',
+        hint: '省下 2.0 亿现金，全厂综合良率稳步 +1.5%',
+        apply: s => {
+          s.nodes.n55.yieldPct = clampYield(s.nodes.n55.yieldPct + 1.5);
+          s.nodes.n28.yieldPct = clampYield(s.nodes.n28.yieldPct + 1.5);
+          appendLog(s, '控制新节点投片节奏止血，优先稳住成熟线毛利。');
+        }
+      }
+    ]
+  },
+  {
+    id: 'ev_oem_service_hike',
+    category: 'finance',
+    title: '海外一线设备原厂年度维保服务费涨价 22%',
+    desc: '光刻与刻蚀原厂以通胀与备件紧缺为由，要求大幅提高年度全包维保服务合约费用。',
+    options: [
+      {
+        label: '咬牙续签原厂全包维保保机台稳定性',
+        hint: '现金 -1.6 亿，全厂机台平均健康度恢复至 +8%',
+        apply: s => {
+          s.cash = Number((s.cash - 1.6).toFixed(2));
+          for (const baySlots of Object.values(s.slots)) {
+            baySlots.forEach(sl => { if (sl && sl.status === 'active') sl.health = Math.min(100, sl.health + 8); });
+          }
+          appendLog(s, '续签原厂全包维保（-1.6亿），全厂机台健康度整体回升！');
+        }
+      },
+      {
+        label: '改签第三方翻新备件商 + 培养自研 EE 维修梯队',
+        hint: '省下 1.6 亿且长期材料维保略降 4%，但短期机台健康度 -4%',
+        apply: s => {
+          s.matCostMult = Number((s.matCostMult * 0.96).toFixed(3));
+          for (const baySlots of Object.values(s.slots)) {
+            baySlots.forEach(sl => { if (sl && sl.status === 'active') sl.health = Math.max(55, sl.health - 4); });
+          }
+          appendLog(s, '切换第三方备件与自研维修控本，省下原厂高额年费。');
+        }
+      }
+    ]
+  },
+  {
+    id: 'ev_esg_carbon_audit',
+    category: 'finance',
+    title: '高耗能半导体园区碳排放与含氟温室气体核查',
+    desc: '环保部门与海外车规客户同步核查你的 PFC/NF3 含氟刻蚀废气减排与绿电占比。',
+    options: [
+      {
+        label: '购买年度绿电凭证（绿证）并校准尾气洗涤塔',
+        hint: '现金 -1.1 亿，EHS 分升至 95+、口碑 +5、车规大客户赞赏',
+        apply: s => {
+          s.cash = Number((s.cash - 1.1).toFixed(2));
+          s.ops.infra.ehsScore = Math.min(100, s.ops.infra.ehsScore + 12);
+          s.reputation = clampRep(s.reputation + 5);
+          appendLog(s, '采购绿电凭证并完成碳核查（-1.1亿），ESG 评级大涨！');
+        }
+      },
+      {
+        label: '仅缴纳碳超排合规罚款暂缓改造',
+        hint: '现金 -0.7 亿，EHS 分 -6、口碑 -3',
+        apply: s => {
+          s.cash = Number((s.cash - 0.7).toFixed(2));
+          s.ops.infra.ehsScore = Math.max(40, s.ops.infra.ehsScore - 6);
+          s.reputation = clampRep(s.reputation - 3);
+          appendLog(s, '缴纳碳排放超标罚金 -0.7 亿，ESG 评分承压。');
+        }
+      }
+    ]
+  },
+  {
+    id: 'ev_wip_cancel_shock',
+    category: 'finance',
+    title: '下游终端砍单：大客户紧急要求冻结 30% 在制 WIP！',
+    desc: '一批已投入光刻与刻蚀的晶圆面临客户临时砍单，滞留在产线将占用宝贵周期并形成存货跌价风险。',
+    options: [
+      {
+        label: '要求对方按已完工步数支付 60% 补偿金后转现货清仓',
+        hint: '现金 +1.0 亿，止损迅速但与该客户关系降温（口碑 -2）',
+        apply: s => {
+          s.cash = Number((s.cash + 1.0).toFixed(2));
+          s.reputation = clampRep(s.reputation - 2);
+          appendLog(s, '按完工比例向砍单客户收回 1.0 亿在制补偿金。');
+        }
+      },
+      {
+        label: '允许客户延期提货并替其代管成品晶圆 3 个月',
+        hint: '账面资金占用增加（应收 +1.2 亿、现金 -0.6 亿），但客户铁杆忠诚度与口碑 +6',
+        apply: s => {
+          s.cash = Number((s.cash - 0.6).toFixed(2));
+          s.finance.arBucket90 = Number((s.finance.arBucket90 + 1.2).toFixed(2));
+          s.reputation = clampRep(s.reputation + 6);
+          appendLog(s, '替困难客户代管库存共克时艰，赢得极佳业内口碑！');
+        }
+      }
+    ]
+  },
+  {
+    id: 'ev_competitor_price_war',
+    category: 'finance',
+    title: '本土新锐 12 寸厂发起 55nm 降价 15% 抢单大战！',
+    desc: '竞争对手为拉高新厂稼动率，以低于现金成本的激进价格向你的 55nm NOR 客户报价。',
+    options: [
+      {
+        label: '局部跟进保住核心稼动率（避免折旧空转死循环）',
+        hint: '未来 3 个月市场行情 -6%，但保住订单与 2 份新询盘',
+        apply: s => {
+          s.cycleBoostMonths = 3;
+          s.cycleBoostVal = -0.06;
+          spawnRfqsInPlace(s, 2);
+          appendLog(s, '局部跟进 55nm 报价守住稼动率，拿回 2 份新询盘。');
+        }
+      },
+      {
+        label: '不打低端流血战，加码 28nm/20nm 差异化车规转型',
+        hint: '现金 -1.2 亿，28nm/20nm 良率 +3.0%，口碑 +4',
+        apply: s => {
+          s.cash = Number((s.cash - 1.2).toFixed(2));
+          s.nodes.n28.yieldPct = clampYield(s.nodes.n28.yieldPct + 3.0);
+          s.nodes.n20.yieldPct = clampYield(s.nodes.n20.yieldPct + 3.0);
+          s.reputation = clampRep(s.reputation + 4);
+          appendLog(s, '拒绝低端价格战，砸 1.2 亿加速高毛利 28nm/20nm 升级！');
+        }
       }
     ]
   }
